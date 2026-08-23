@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type {
   AchStatId, ChibiLook, CompanionStats, DungeonMode, GachaResult, MetaInfo, OfflineReport, Pos,
   Rarity, RuneId, ShopRow, QuestRow, WeaponDef,
   RelicRow, TrialRow, BadgeRow, ExpeditionRow, ActiveSynergy,
+  RollSkinRow, SkinGachaResult, SummonSkinRow,
 } from '../game/engine';
 import {
   ACHIEVEMENTS, ACH_GROUPS, ACH_RANKS, ACH_TOTAL, rankOfTier,
@@ -13,12 +14,15 @@ import {
   WTIER, WTIER_ORDER, WEAPON_SKINS_DEF, DUNGEON_MODES, dungeonModeDef,
   RELICS, SYNERGIES, TRIALS, TRIAL_RULES, EXPEDITION_ROUTES, trialById, trialUnlockFloor,
   fmt, hasBossOnFloor, renderPortrait, weaponTypeDef, zoneOf,
+  SKIN_SUMMON_RATE, SKIN_GACHA_MUL, ROLL_SHOP_WINDOW_H, ROLL_SHOP_SLOTS, SUMMON_SKINS,
+  skinBuffText, skinBuffOf,
 } from '../game/engine';
 import type { GameIdle } from '../game/engine';
 
 export type PanelId =
   | 'none' | 'summon' | 'party' | 'equip' | 'skin' | 'weapon' | 'pause' | 'prestige' | 'kael'
-  | 'daily' | 'achievement' | 'shop' | 'quest' | 'trial' | 'expedition';
+  | 'daily' | 'achievement' | 'shop' | 'quest' | 'trial' | 'expedition'
+  | 'skinshop' | 'skinsummon';
 
 // ============ nguyên thủy dùng chung ============
 
@@ -1040,8 +1044,24 @@ export function SummonModal({ meta, engine, onClose }: { meta: MetaInfo; engine:
         )}
 
         {!busy && !results && (
-          <div className="py-6">
+          <div className="py-6 w-full flex flex-col items-center gap-3">
             <GachaStage phase="idle" aura="#ff4fd8" rank={1} />
+            {/* Bể trang phục tách hẳn khỏi bể đồng hành, nên nó cần một cửa
+                riêng đặt ngay đây — chỗ người chơi đang nghĩ tới việc quay. */}
+            <button
+              onClick={() => dispatchOpen('skinsummon')}
+              className="rounded-md px-3 py-2 flex items-center gap-3 text-left max-w-[520px] w-full"
+              style={{ background: 'linear-gradient(120deg, rgba(125,255,90,0.16), #0d0a14 72%)', border: '1.5px solid #7dff5a66' }}
+            >
+              <Svg d={ICONS.cloth} s={20} c="#7dff5a" />
+              <div className="flex-1 min-w-0">
+                <div className="font-display text-[13px] leading-none text-[#7dff5a]">ĐÀI TRIỆU HỒI TRANG PHỤC</div>
+                <div className="font-body text-[9.5px] text-[var(--color-bone-dim)] mt-1 leading-snug">
+                  Bể riêng {SUMMON_SKINS.length} bộ · ×1 / ×10 / ×100 · giá gấp {SKIN_GACHA_MUL} lần rèn vũ khí
+                </div>
+              </div>
+              <Svg d={ICONS.chevron} s={15} c="#7dff5a" />
+            </button>
           </div>
         )}
 
@@ -1503,6 +1523,8 @@ export function SkinModal({ meta, engine, onClose }: { meta: MetaInfo; engine: G
   // Bộ mua ở Huyết Thị vẫn phải thay được từ tủ đồ: người chơi tìm trang phục
   // ở tủ đồ trước, không ai nghĩ tới chuyện mở lại cửa hàng chỉ để đổi đồ.
   const shopSkins = meta.skins.filter((s) => s.source === 'shop' && s.owned);
+  // Hai bể mới cũng phải thay được từ tủ đồ: không ai mở lại cửa hàng chỉ để đổi đồ.
+  const extraSkins = meta.skins.filter((s) => (s.source === 'rollshop' || s.source === 'summon') && s.owned);
   const shards = meta.clothShards;
   const cost = meta.daily.shardCost;
   const forgedCount = loginSkins.filter((s) => s.owned).length;
@@ -1510,7 +1532,7 @@ export function SkinModal({ meta, engine, onClose }: { meta: MetaInfo; engine: G
   return (
     <Modal
       title="TỦ ĐỒ KAEL"
-      subtitle="Trang phục chỉ đổi diện mạo — không ảnh hưởng chỉ số"
+      subtitle="Bộ cũ chỉ đổi diện mạo · bộ từ Quầy Quay và Đài Triệu Hồi Trang Phục cộng thêm chút chỉ số cho toàn đội — chỉ tính bộ đang mặc"
       accent="#c2172f"
       onClose={onClose}
       wide
@@ -1645,6 +1667,59 @@ export function SkinModal({ meta, engine, onClose }: { meta: MetaInfo; engine: G
             })}
           </div>
         </>
+      )}
+
+      {/* ---- bộ từ Quầy Quay và Đài Triệu Hồi Trang Phục ---- */}
+      <div className="flex items-center justify-between mb-1.5">
+        <div className="kicker text-[9px] text-[var(--color-bone-faint)]">QUẦY QUAY &amp; TRIỆU HỒI TRANG PHỤC</div>
+        <div className="flex gap-1.5">
+          <button onClick={() => dispatchOpen('skinshop')} className="hk-btn" style={{ color: '#ff4fd8', borderColor: '#ff4fd888' }}>
+            <Svg d={ICONS.cart} s={10} c="#ff4fd8" /> QUẦY QUAY
+          </button>
+          <button onClick={() => dispatchOpen('skinsummon')} className="hk-btn" style={{ color: '#7dff5a', borderColor: '#7dff5a88' }}>
+            <Svg d={ICONS.cloth} s={10} c="#7dff5a" /> TRIỆU HỒI
+          </button>
+        </div>
+      </div>
+      {extraSkins.length > 0 ? (
+        <div className="grid grid-cols-3 gap-2.5 mb-4">
+          {extraSkins.map((s) => {
+            const def = SKINS.find((x) => x.id === s.id);
+            if (!def) return null;
+            const c = def.look.aura;
+            const buff = skinBuffOf(s.id);
+            return (
+              <div
+                key={s.id}
+                className="rounded-md p-2.5 flex flex-col items-center text-center"
+                style={{
+                  background: s.equipped ? `${c}22` : 'rgba(18,15,26,0.6)',
+                  border: `1.5px solid ${s.equipped ? c : `${c}55`}`,
+                  boxShadow: s.equipped ? `0 0 16px ${c}55` : 'none',
+                }}
+              >
+                <PortraitFrame look={def.look} ring={c} size={88} animate={s.equipped} />
+                <div className="font-display text-[12.5px] leading-tight mt-1.5" style={{ color: s.equipped ? c : 'var(--color-bone)' }}>
+                  {s.name}
+                </div>
+                <div className="font-body text-[9px] text-[var(--color-bone-dim)] mt-1 leading-snug min-h-[24px]">{s.desc}</div>
+                {buff && <div className="font-ui text-[9px] text-[#7dff5a] mt-0.5">{skinBuffText(buff)}</div>}
+                <div className="mt-1.5 w-full">
+                  {s.equipped ? (
+                    <span className="font-ui text-[10px] font-bold" style={{ color: c }}>ĐANG MẶC</span>
+                  ) : (
+                    <button onClick={() => engine.equipSkin(s.id)} className="hk-btn solid w-full justify-center" style={{ background: '#ece4d2' }}>MẶC</button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="font-ui text-[9.5px] text-[var(--color-bone-faint)] mb-4 leading-relaxed">
+          Chưa sở hữu bộ nào từ hai bể mới. Quầy Quay bày {ROLL_SHOP_SLOTS} bộ và thay hàng mỗi {ROLL_SHOP_WINDOW_H} tiếng;
+          Đài Triệu Hồi Trang Phục có {SUMMON_SKINS.length} bộ, trong đó năm bộ đẹp nhất khó ra nhất.
+        </p>
       )}
 
       {/* ---- bộ quay/mua bằng Ngọc ---- */}
@@ -2888,11 +2963,409 @@ export function ShopModal({ meta, engine, onClose }: { meta: MetaInfo; engine: G
       <div className="grid grid-cols-4 gap-2.5">
         {rows.map((r) => <ShopCard key={r.id} row={r} meta={meta} engine={engine} />)}
       </div>
+
+      {/* Lối sang Quầy Quay: người chơi tìm trang phục ở Huyết Thị trước, nên
+          cửa vào phải nằm đúng chỗ họ nhìn, không giấu trong thanh công cụ. */}
+      <button
+        onClick={() => dispatchOpen('skinshop')}
+        className="w-full rounded-md px-3 py-2 mt-3 flex items-center gap-3 text-left"
+        style={{ background: 'linear-gradient(120deg, rgba(255,79,216,0.16), #0d0a14 72%)', border: '1.5px solid #ff4fd866' }}
+      >
+        <Svg d={ICONS.cart} s={22} c="#ff4fd8" />
+        <div className="flex-1 min-w-0">
+          <div className="font-display text-[14px] leading-none text-[#ff4fd8]">QUẦY QUAY TRANG PHỤC</div>
+          <div className="font-body text-[9.5px] text-[var(--color-bone-dim)] mt-1 leading-snug">
+            10 bộ thay phiên bày bán · thay hàng mỗi {ROLL_SHOP_WINDOW_H} tiếng · mỗi ngày một lượt quay lại miễn phí ·
+            bộ xịn cộng thêm chút chỉ số cho toàn đội
+          </div>
+        </div>
+        <Svg d={ICONS.chevron} s={16} c="#ff4fd8" />
+      </button>
+
       <p className="font-ui text-[9px] text-[var(--color-bone-faint)] mt-3 text-center leading-relaxed">
         Skin vũ khí là lớp phủ — mua một lần dùng được với cả {WEAPON_TYPES.length} loại và cả {WTIER_ORDER.length} bậc rèn ·
         Bấm lại vào skin vũ khí đang khoác để gỡ ra
       </p>
     </Modal>
+  );
+}
+
+// ============ QUẦY QUAY TRANG PHỤC ============
+
+/** Đếm ngược hh:mm:ss, tự nhích mỗi giây mà không kéo cả bảng vẽ lại. */
+function Countdown({ seconds }: { seconds: number }): React.JSX.Element {
+  const [left, setLeft] = useState(seconds);
+  useEffect(() => {
+    setLeft(seconds);
+    const id = window.setInterval(() => setLeft((v) => Math.max(0, v - 1)), 1000);
+    return () => window.clearInterval(id);
+  }, [seconds]);
+  return <span className="num">{hms(left)}</span>;
+}
+
+const RARE_ORDER: Rarity[] = ['mythic', 'legendary', 'epic', 'rare', 'common'];
+
+/** Nhãn tỉ lệ: dưới 1% thì cần hai chữ số thập phân mới đọc ra được sự khác biệt. */
+const ratePct = (v: number): string =>
+  v >= 0.1 ? `${(v * 100).toFixed(1)}%` : v >= 0.01 ? `${(v * 100).toFixed(2)}%` : `${(v * 100).toFixed(3)}%`;
+
+function RollSlotCard({ row, engine }: { row: RollSkinRow; engine: GameIdle }): React.JSX.Element {
+  const def = SKINS.find((s) => s.id === row.id);
+  const c = RARITY[row.rarity].color;
+  return (
+    <div
+      className="rounded-md p-2.5 flex flex-col items-center text-center"
+      style={{
+        background: row.equipped ? `${c}22` : 'rgba(18,15,26,0.6)',
+        border: `1.5px solid ${row.owned ? c : `${c}66`}`,
+        boxShadow: row.rarity === 'mythic' || row.rarity === 'legendary' ? `0 0 18px ${c}44` : 'none',
+      }}
+    >
+      <div className="flex items-center gap-1.5 mb-1">
+        <Stars r={row.rarity} />
+      </div>
+      {def && <PortraitFrame look={def.look} ring={c} size={92} animate={row.equipped} />}
+      <div className="font-display text-[12.5px] leading-tight mt-1.5" style={{ color: c }}>{row.name}</div>
+      <div className="font-body text-[9px] text-[var(--color-bone-dim)] mt-1 leading-snug min-h-[26px]">{row.desc}</div>
+      <div className="flex items-center justify-between w-full mt-1 px-0.5">
+        <span className="font-ui text-[8.5px] text-[var(--color-bone-faint)]">TỈ LỆ {ratePct(row.rate)}</span>
+        {row.buff && <span className="font-ui text-[8.5px] text-[#7dff5a]">BUFF</span>}
+      </div>
+      {row.buff && (
+        <div className="font-ui text-[9px] text-[#7dff5a] leading-snug mt-0.5">{skinBuffText(row.buff)}</div>
+      )}
+      <div className="mt-1.5 w-full">
+        {row.equipped ? (
+          <span className="font-ui text-[10px] font-bold" style={{ color: c }}>ĐANG MẶC</span>
+        ) : row.owned ? (
+          <button onClick={() => engine.equipSkin(row.id)} className="hk-btn solid w-full justify-center" style={{ background: '#ece4d2' }}>MẶC</button>
+        ) : (
+          <button
+            onClick={() => engine.buyRollSkin(row.id)}
+            disabled={!row.affordable}
+            className="hk-btn w-full justify-center"
+            style={{ color: row.affordable ? '#ff4fd8' : '#6f6780', borderColor: row.affordable ? '#ff4fd888' : '#241f33' }}
+          >
+            <Svg d={row.affordable ? ICONS.gem : ICONS.lock} s={10} c={row.affordable ? '#ff4fd8' : '#6f6780'} />
+            {fmt(row.price)}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SkinShopModal({ meta, engine, onClose }: { meta: MetaInfo; engine: GameIdle; onClose: () => void }): React.JSX.Element {
+  const [tab, setTab] = useState<'stall' | 'rates'>('stall');
+  const info = engine.rollShopInfo();
+  const freeReady = info.freeLeft > 0;
+  const canReroll = freeReady || meta.gems >= info.rerollCost;
+
+  return (
+    <Modal
+      title="QUẦY QUAY TRANG PHỤC"
+      subtitle={`Thay hàng mỗi ${info.windowHours} tiếng · mỗi ngày ${info.freePerDay} lượt quay lại miễn phí · bộ càng đẹp càng hiếm gặp và càng đắt`}
+      accent="#ff4fd8"
+      onClose={onClose}
+      wide
+      footer={
+        <div className="flex items-center justify-between gap-3">
+          <div className="font-ui text-[10px] text-[var(--color-bone-dim)]">
+            THAY HÀNG SAU <b className="text-[#8cdcff]"><Countdown seconds={info.secondsLeft} /></b>
+          </div>
+          <button
+            onClick={() => engine.rerollSkinShop()}
+            disabled={!canReroll}
+            className="hk-btn"
+            style={{
+              color: canReroll ? (freeReady ? '#7dff5a' : '#ff4fd8') : '#6f6780',
+              borderColor: canReroll ? (freeReady ? '#7dff5a88' : '#ff4fd888') : '#241f33',
+            }}
+          >
+            <Svg d={freeReady ? ICONS.bolt : ICONS.gem} s={11} c={canReroll ? (freeReady ? '#7dff5a' : '#ff4fd8') : '#6f6780'} />
+            {freeReady ? `QUAY LẠI MIỄN PHÍ (${info.freeLeft}/${info.freePerDay})` : `QUAY LẠI · ${fmt(info.rerollCost)} NGỌC`}
+          </button>
+          <div className="num text-[13px] text-[#ff4fd8] flex items-center gap-1.5">
+            <Svg d={ICONS.gem} s={13} c="#ff4fd8" /> {fmt(meta.gems)}
+          </div>
+        </div>
+      }
+    >
+      <div className="flex gap-1.5 mb-3">
+        {([['stall', 'QUẦY HÔM NAY'], ['rates', 'TỈ LỆ & BỘ SƯU TẬP']] as const).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className="hk-btn flex-1 justify-center"
+            style={{
+              color: tab === id ? '#ff4fd8' : 'var(--color-bone-dim)',
+              borderColor: tab === id ? '#ff4fd888' : '#241f33',
+              background: tab === id ? 'rgba(255,79,216,0.1)' : undefined,
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'stall' ? (
+        <>
+          <div className="grid grid-cols-4 gap-2.5">
+            {info.slots.map((r) => <RollSlotCard key={r.id} row={r} engine={engine} />)}
+          </div>
+          <p className="font-ui text-[9px] text-[var(--color-bone-faint)] mt-3 text-center leading-relaxed">
+            Chỉ mua được bộ ĐANG bày trên quầy · quầy đã quay lại {info.rerolls} lần trong ca này ·
+            hết ca là dàn hàng làm mới hoàn toàn
+          </p>
+        </>
+      ) : (
+        <>
+          <div
+            className="rounded-md px-3 py-2 mb-2.5 flex items-center gap-3"
+            style={{ background: 'linear-gradient(120deg, rgba(255,79,216,0.14), #0d0a14 72%)', border: '1.5px solid #ff4fd866' }}
+          >
+            <Svg d={ICONS.cart} s={20} c="#ff4fd8" />
+            <div className="font-body text-[10px] text-[var(--color-bone-dim)] leading-snug">
+              Tỉ lệ dưới đây là cơ hội một bộ <b className="text-[var(--color-bone)]">xuất hiện trên quầy</b> ở mỗi ô, không phải cơ hội sở hữu.
+              Bộ đẹp vừa hiếm gặp vừa đắt — nhìn thấy nó là một chuyện, mua nổi lại là chuyện khác.
+              Buff chỉ tính cho <b className="text-[var(--color-bone)]">bộ đang mặc</b> và áp dụng cho toàn đội.
+            </div>
+          </div>
+          <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-x-3 gap-y-0 items-center">
+            <div className="kicker text-[8.5px] text-[var(--color-bone-faint)] pb-1">TRANG PHỤC</div>
+            <div className="kicker text-[8.5px] text-[var(--color-bone-faint)] pb-1">BẬC</div>
+            <div className="kicker text-[8.5px] text-[var(--color-bone-faint)] pb-1 text-right">TỈ LỆ</div>
+            <div className="kicker text-[8.5px] text-[var(--color-bone-faint)] pb-1 text-right">GIÁ NGỌC</div>
+            <div className="kicker text-[8.5px] text-[var(--color-bone-faint)] pb-1 text-right">BUFF</div>
+            {[...info.table]
+              .sort((a, b) => RARE_ORDER.indexOf(a.rarity) - RARE_ORDER.indexOf(b.rarity) || b.price - a.price)
+              .map((r) => {
+                const c = RARITY[r.rarity].color;
+                return (
+                  <Fragment key={r.id}>
+                    <div className="flex items-center gap-1.5 py-1.5 border-t border-[#241f33]">
+                      {r.owned && <Svg d={ICONS.check} s={11} c="#7dff5a" />}
+                      <span className="font-display text-[12px] truncate" style={{ color: r.owned ? c : 'var(--color-bone)' }}>{r.name}</span>
+                      {r.equipped && <span className="font-ui text-[8px] font-bold text-[#7dff5a]">ĐANG MẶC</span>}
+                    </div>
+                    <div className="py-1.5 border-t border-[#241f33]"><Stars r={r.rarity} /></div>
+                    <div className="num text-[11px] py-1.5 border-t border-[#241f33] text-right" style={{ color: c }}>{ratePct(r.rate)}</div>
+                    <div className="num text-[11px] py-1.5 border-t border-[#241f33] text-right text-[#ff4fd8]">{fmt(r.price)}</div>
+                    <div className="font-ui text-[9px] py-1.5 border-t border-[#241f33] text-right text-[#7dff5a] whitespace-nowrap">
+                      {skinBuffText(r.buff)}
+                    </div>
+                  </Fragment>
+                );
+              })}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+// ============ ĐÀI TRIỆU HỒI TRANG PHỤC ============
+
+export function SkinSummonModal({ meta, engine, onClose }: { meta: MetaInfo; engine: GameIdle; onClose: () => void }): React.JSX.Element {
+  const [tab, setTab] = useState<'pull' | 'dex'>('pull');
+  const [results, setResults] = useState<SkinGachaResult[] | null>(null);
+  const [flash, setFlash] = useState(false);
+  const info = engine.skinSummonInfo();
+
+  const pull = (times: 1 | 10 | 100): void => {
+    const res = engine.skinGacha(times);
+    if (!res) return;
+    setResults(res);
+    setTab('pull');
+    setFlash(true);
+    window.setTimeout(() => setFlash(false), 420);
+  };
+
+  // Gộp kết quả theo bộ: quay ×100 mà đổ ra 100 thẻ thì không ai đọc nổi.
+  const grouped = useMemo(() => {
+    if (!results) return null;
+    const m = new Map<string, { r: SkinGachaResult; n: number; isNew: boolean; refund: number }>();
+    for (const r of results) {
+      const e = m.get(r.id);
+      if (e) { e.n += 1; e.isNew = e.isNew || r.isNew; e.refund += r.refund; } else {
+        m.set(r.id, { r, n: 1, isNew: r.isNew, refund: r.refund });
+      }
+    }
+    return [...m.values()].sort(
+      (a, b) => RARE_ORDER.indexOf(a.r.rarity) - RARE_ORDER.indexOf(b.r.rarity) || b.n - a.n,
+    );
+  }, [results]);
+
+  const PULLS = [
+    { n: 1 as const, cost: info.costs.x1, label: '×1' },
+    { n: 10 as const, cost: info.costs.x10, label: '×10' },
+    { n: 100 as const, cost: info.costs.x100, label: '×100' },
+  ];
+
+  return (
+    <Modal
+      title="ĐÀI TRIỆU HỒI TRANG PHỤC"
+      subtitle={`${info.total} bộ · Thần Thoại ${ratePct(SKIN_SUMMON_RATE.mythic)} · Huyền Thoại ${ratePct(SKIN_SUMMON_RATE.legendary)} · Cực Hiếm ${ratePct(SKIN_SUMMON_RATE.epic)} · Hiếm ${ratePct(SKIN_SUMMON_RATE.rare)} · Thường ${ratePct(SKIN_SUMMON_RATE.common)}`}
+      accent="#7dff5a"
+      onClose={onClose}
+      wide
+      footer={
+        <div className="flex items-center gap-2">
+          <div className="grid grid-cols-3 gap-2 flex-1">
+            {PULLS.map((p) => {
+              const ok = meta.gems >= p.cost;
+              return (
+                <button
+                  key={p.n}
+                  onClick={() => pull(p.n)}
+                  disabled={!ok}
+                  className="hk-btn justify-center"
+                  style={{
+                    color: ok ? '#7dff5a' : '#6f6780',
+                    borderColor: ok ? '#7dff5a88' : '#241f33',
+                    background: ok ? 'rgba(125,255,90,0.08)' : undefined,
+                  }}
+                >
+                  <span className="font-display text-[13px]">{p.label}</span>
+                  <span className="num text-[10px] opacity-80">{fmt(p.cost)}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="num text-[13px] text-[#ff4fd8] flex items-center gap-1.5 shrink-0">
+            <Svg d={ICONS.gem} s={13} c="#ff4fd8" /> {fmt(meta.gems)}
+          </div>
+        </div>
+      }
+    >
+      <div className="flex gap-1.5 mb-3">
+        {([['pull', 'TRIỆU HỒI'], ['dex', `BỘ SƯU TẬP ${info.owned}/${info.total}`]] as const).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className="hk-btn flex-1 justify-center"
+            style={{
+              color: tab === id ? '#7dff5a' : 'var(--color-bone-dim)',
+              borderColor: tab === id ? '#7dff5a88' : '#241f33',
+              background: tab === id ? 'rgba(125,255,90,0.1)' : undefined,
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'pull' ? (
+        <div className={flash ? 'anim-shake' : ''}>
+          {grouped ? (
+            <div className="grid grid-cols-5 gap-2">
+              {grouped.map((g) => {
+                const def = SKINS.find((s) => s.id === g.r.id);
+                const c = RARITY[g.r.rarity].color;
+                return (
+                  <div
+                    key={g.r.id}
+                    className="rounded-md p-1.5 flex flex-col items-center text-center relative"
+                    style={{
+                      background: g.isNew ? `${c}1f` : 'rgba(18,15,26,0.6)',
+                      border: `1.5px solid ${g.isNew ? c : '#241f33'}`,
+                      boxShadow: g.isNew && (g.r.rarity === 'mythic' || g.r.rarity === 'legendary') ? `0 0 16px ${c}55` : 'none',
+                    }}
+                  >
+                    {g.n > 1 && (
+                      <span className="absolute top-1 right-1 num text-[10px] px-1 rounded" style={{ background: '#0d0a14cc', color: c }}>×{g.n}</span>
+                    )}
+                    {def && <PortraitFrame look={def.look} ring={c} size={70} />}
+                    <div className="font-display text-[10.5px] leading-tight mt-1 truncate w-full" style={{ color: c }}>{g.r.name}</div>
+                    <div className="font-ui text-[8.5px] mt-0.5" style={{ color: g.isNew ? '#7dff5a' : 'var(--color-bone-faint)' }}>
+                      {g.isNew ? 'MỚI' : g.refund > 0 ? `+${fmt(g.refund)} NGỌC` : 'ĐÃ CÓ'}
+                    </div>
+                    {g.isNew && (
+                      <button
+                        onClick={() => engine.equipSkin(g.r.id)}
+                        className="hk-btn w-full justify-center mt-1"
+                        style={{ color: c, borderColor: `${c}88`, padding: '2px 4px' }}
+                      >
+                        MẶC
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-10 text-center">
+              <div className="font-display text-[18px] text-[#7dff5a] mb-2">CHƯA TRIỆU HỒI LƯỢT NÀO</div>
+              <p className="font-body text-[11px] text-[var(--color-bone-dim)] leading-relaxed max-w-[520px] mx-auto">
+                Một lượt tốn gấp {SKIN_GACHA_MUL} lần rèn vũ khí — trang phục là thứ để khoe, nên nó phải đắt hơn thứ
+                trực tiếp làm anh mạnh lên. Mỗi 10 lượt bảo hiểm chắc chắn có ít nhất một bộ Cực Hiếm,
+                và quay trúng bộ đã có thì được hoàn Ngọc theo bậc.
+              </p>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {RARE_ORDER.map((rar) => {
+            const rows = info.rows.filter((r) => r.rarity === rar);
+            if (rows.length === 0) return null;
+            const c = RARITY[rar].color;
+            const have = rows.filter((r) => r.owned).length;
+            return (
+              <div key={rar}>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="font-display text-[13px]" style={{ color: c }}>{RARITY[rar].name.toUpperCase()}</span>
+                  <Stars r={rar} />
+                  <span className="font-ui text-[9px] text-[var(--color-bone-faint)]">
+                    MỖI BỘ {ratePct(rows[0].rate)} · CẢ BẬC {ratePct(SKIN_SUMMON_RATE[rar])} · ĐÃ CÓ {have}/{rows.length}
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-2">
+                  {rows.map((r) => <DexCard key={r.id} row={r} engine={engine} />)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function DexCard({ row, engine }: { row: SummonSkinRow; engine: GameIdle }): React.JSX.Element {
+  const def = SKINS.find((s) => s.id === row.id);
+  const c = RARITY[row.rarity].color;
+  return (
+    <div
+      className="rounded-md p-1.5 flex flex-col items-center text-center"
+      style={{
+        background: row.equipped ? `${c}22` : 'rgba(18,15,26,0.5)',
+        border: `1.5px solid ${row.equipped ? c : row.owned ? '#7a688c66' : '#241f33'}`,
+      }}
+      title={row.desc}
+    >
+      {/* Bộ chưa có vẫn phải NHÌN THẤY được — đó chính là thứ khiến người chơi
+          muốn quay tiếp. Chỉ làm xám đi, không che kín. */}
+      <div style={{ filter: row.owned ? 'none' : 'grayscale(0.6) brightness(0.62)' }}>
+        {def && <PortraitFrame look={def.look} ring={row.owned ? c : '#3a3348'} size={62} animate={row.equipped} />}
+      </div>
+      <div className="font-display text-[9.5px] leading-tight mt-1 truncate w-full" style={{ color: row.owned ? c : 'var(--color-bone-faint)' }}>
+        {row.name}
+      </div>
+      {row.buff && (
+        <div className="font-ui text-[8px] text-[#7dff5a] leading-tight mt-0.5 truncate w-full">{skinBuffText(row.buff)}</div>
+      )}
+      {row.owned && !row.equipped && (
+        <button
+          onClick={() => engine.equipSkin(row.id)}
+          className="hk-btn w-full justify-center mt-1"
+          style={{ color: c, borderColor: `${c}66`, padding: '1px 3px', fontSize: 9 }}
+        >
+          MẶC
+        </button>
+      )}
+      {row.equipped && <div className="font-ui text-[8px] font-bold mt-1" style={{ color: c }}>ĐANG MẶC</div>}
+    </div>
   );
 }
 

@@ -1,11 +1,22 @@
-// ============ SPRITE RENDERER 2.5D ============
-// Nhân vật được dựng bằng "xương" (khớp hông/gối/vai/khuỷu) rồi tô bằng
-// khối trụ có gradient — cho cảm giác có chiều sâu và chuyển động mượt,
-// thay cho ô pixel phẳng. Mọi tư thế đều là hàm thuần của AnimState nên
-// hoạt ảnh luôn tất định và có thể lấy mẫu ngược thời gian (dùng vẽ vệt kiếm).
+// ============ SPRITE RENDERER — PIXEL-ART 2D (kiểu Stardew Valley) ============
+//
+// Toàn bộ nhân vật được dựng bằng ô pixel trên một lưới cố định thay vì khối
+// trụ có gradient như bản 2.5D cũ. Ba thay đổi lớn về mặt hình:
+//
+//  1. NHÌN THẲNG VỀ PHÍA NGƯỜI CHƠI. Trước đây mọi người đứng nghiêng nên
+//     hàng sau bị hàng trước che mất mặt; nay cả đội quay mặt ra, xếp ba hàng
+//     đều nhau thì nhìn một cái là đếm được cả đội hình.
+//  2. Chỉ ba tông màu cho mỗi chất liệu (đậm – gốc – sáng) và một viền tối.
+//     Đây là thứ tạo ra "chất pixel"; thêm tông thứ tư là hình bắt đầu nhoè.
+//  3. Mọi toạ độ tính bằng Ô, không phải pixel màn hình. Renderer nhân lưới
+//     lên `ART` lần rồi mới vẽ, nên phóng to bao nhiêu ô vẫn vuông vức.
+//
+// Mọi tư thế vẫn là hàm thuần của AnimState như bản cũ, nên hoạt ảnh tất định
+// và có thể lấy mẫu ngược thời gian (dùng cho vệt lưu ảnh).
 
 import type { AnimState, ChibiLook, WeaponKind } from './types';
-import { alpha, darken, INK, lighten, luma, mix } from './color';
+import { alpha, darken, lighten, mix } from './color';
+import { ART, OUTLINE, box, diamond, dither, pxGlow, pxRing, r, ramp, roundBox } from './pixel';
 
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
@@ -17,106 +28,98 @@ const easeOutQuint = (t: number): number => 1 - Math.pow(1 - t, 5);
 const easeInOutCubic = (t: number): number =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const easeInQuad = (t: number): number => t * t;
-/** Lấy đà ngược trước khi bật tới — tạo cảm giác có trọng lượng. */
-const easeBackIn = (t: number): number => t * t * (2.6 * t - 1.6);
 
-// ---------- tỉ lệ cơ thể (chiều cao chuẩn ~104px ở scale 1) ----------
-const HIP_Y = -46, HIP_X = 5.2;
-const THIGH = 23, SHIN = 23;
-const SHO_Y = -76, SHO_X = 10.5;
-const UPPER = 16, FORE = 16;
-const NECK_Y = -80;
-const HEAD_Y = -94, HEAD_R = 13;
-
-interface Joint { x: number; y: number }
-/** Chuyển góc (0 = chỉ thẳng xuống, dương = xoay về phía trước) thành vector. */
-const dir = (a: number, len: number): Joint => ({ x: Math.sin(a) * len, y: Math.cos(a) * len });
+// ============================================================================
+// TỈ LỆ CƠ THỂ (đơn vị: Ô. Gốc toạ độ đặt ở CHÂN, trục y hướng lên là âm)
+// ============================================================================
+// Tỉ lệ chibi kiểu Stardew: đầu chiếm gần một phần ba chiều cao, thân ngắn,
+// chân mập. Nhờ đầu to nên ở hàng sau (thu nhỏ 0.75) vẫn đọc được mặt.
+const BODY = {
+  legTop: -12, legW: 3,
+  torsoX: -5, torsoY: -23, torsoW: 10, torsoH: 11,
+  shoulderY: -22, armW: 3, armLen: 9,
+  neckY: -25,
+  headX: -6, headY: -35, headW: 12, headH: 10,
+} as const;
+/** Chiều cao tổng (ô) — dùng để quy đổi sang pixel màn hình. */
+export const HERO_CELLS = 36;
 
 export interface Pose {
+  /** Lệch thân theo ô. */
   ox: number; oy: number;
-  lean: number; spine: number; head: number;
-  /** [sau, trước] × [hông, gối] */
-  legs: [[number, number], [number, number]];
-  /** [sau, trước] × [vai, khuỷu] */
-  arms: [[number, number], [number, number]];
+  /** Ngả người (radian). */
+  lean: number;
+  /** Gật/ngẩng đầu. */
+  head: number;
+  /** Góc hai tay: 0 = buông thẳng xuống, âm = giơ lên trước. */
+  armB: number; armF: number;
+  /** Độ xoay thêm của cổ tay cầm vũ khí. */
   wrist: number;
+  /** Nhấc chân trái/phải (ô) — bước đi khi nhìn thẳng là NHẤC, không phải sải. */
+  legB: number; legF: number;
   squash: number;
   fade: number;
   /** 0..1 — cường độ phát sáng ở tay khi niệm phép. */
   charge: number;
 }
 
-const IDLE_ARM = 0.14, IDLE_ELBOW = 0.26;
+const IDLE_ARM = 0.1;
 
 function basePose(): Pose {
   return {
-    ox: 0, oy: 0, lean: 0, spine: 0, head: 0,
-    legs: [[0, 0.06], [0, 0.06]],
-    arms: [[IDLE_ARM, IDLE_ELBOW], [IDLE_ARM, IDLE_ELBOW]],
-    wrist: 0, squash: 1, fade: 1, charge: 0,
+    ox: 0, oy: 0, lean: 0, head: 0,
+    armB: IDLE_ARM, armF: IDLE_ARM, wrist: 0,
+    legB: 0, legF: 0, squash: 1, fade: 1, charge: 0,
   };
 }
 
 // ---------- bộ giải tư thế ----------
-/**
- * Khung khoá của một hành động.
- * Góc tay là giá trị TUYỆT ĐỐI (hành động chiếm quyền điều khiển tay), còn
- * các kênh khác là độ lệch cộng thêm vào tư thế nền (thở / bước chân).
- */
 interface ActKey {
-  ox: number; oy: number; lean: number; spine: number; head: number;
-  sF: number; eF: number;
-  sB: number;
+  ox: number; oy: number; lean: number; head: number;
+  armF: number; armB: number;
   wrist: number; squash: number; charge: number;
-  hB: number; kB: number; hF: number; kF: number;
+  legB: number; legF: number;
 }
 
 const K = (o: Partial<ActKey>): ActKey => ({
-  ox: 0, oy: 0, lean: 0, spine: 0, head: 0,
-  sF: IDLE_ARM, eF: IDLE_ELBOW, sB: IDLE_ARM,
-  wrist: 0, squash: 1, charge: 0,
-  hB: 0, kB: 0, hF: 0, kF: 0,
+  ox: 0, oy: 0, lean: 0, head: 0,
+  armF: IDLE_ARM, armB: IDLE_ARM,
+  wrist: 0, squash: 1, charge: 0, legB: 0, legF: 0,
   ...o,
 });
 
 type Track = { keys: Array<[number, ActKey]>; eases: Array<(t: number) => number> };
 
 /**
- * Chém: nghỉ → lấy đà → bung → theo đà → nghỉ.
- * Khung đầu và khung cuối đều là tư thế nghỉ nên nối vào/ra hoạt ảnh không
- * bị nhảy. Khung "theo đà" giữ cho đòn đánh có quán tính thay vì bật ngược
- * lại ngay khi vừa chạm — đây là chỗ trước kia trông gãy khúc nhất.
+ * Chém (nhìn thẳng): lấy đà ngược ra sau → bổ chéo xuống trước → theo đà → nghỉ.
+ * Nhân vật nhích sang phải đúng lúc chạm (0.44) vì engine ghi nhận sát thương ở
+ * `actionT` 0.42 — đòn đánh và con số bay lên phải trùng nhịp thì mới "đã".
  */
 const MELEE_TRACK: Track = {
   keys: [
     [0.00, K({})],
-    // dồn lực: bắt đầu chậm rồi mới xiết lại — nhịp "hít vào" trước khi bung
-    [0.14, K({ ox: -3, lean: -0.07, spine: -0.09, head: -0.05, sF: -0.9, eF: 0.7, sB: 0.28, wrist: -0.22, squash: 0.985, kB: 0.12 })],
-    [0.30, K({ ox: -10, lean: -0.22, spine: -0.26, head: -0.13, sF: -2.62, eF: 1.25, sB: 0.75, wrist: -0.65, squash: 0.945, kB: 0.36, hF: -0.32 })],
-    // chạm: đúng nhịp engine ghi nhận sát thương (actionT 0.42)
-    [0.44, K({ ox: 27, lean: 0.36, spine: 0.42, head: 0.17, sF: 1.02, eF: 0.08, sB: -0.9, wrist: 0.46, squash: 1.07, hB: -0.52, hF: 0.58, kF: 0.4 })],
-    [0.60, K({ ox: 16, lean: 0.16, spine: 0.2, head: 0.05, sF: 1.34, eF: 0.34, sB: -0.32, wrist: 0.6, squash: 1.0, hB: -0.24, hF: 0.3, kF: 0.2 })],
-    // lắc ngược nhẹ trước khi về nghỉ: chỗ trước kia là một đoạn nội suy dài
-    // 0.36 giây nên trông trôi tuột, giờ có nhịp thu tay rõ ràng
-    [0.80, K({ ox: 4, lean: -0.05, spine: -0.06, head: -0.03, sF: 0.28, eF: 0.34, sB: 0.06, wrist: 0.12, squash: 0.99, hF: 0.06 })],
+    [0.15, K({ ox: -1, lean: -0.06, head: -0.04, armF: -0.85, wrist: -0.5, squash: 0.98, armB: 0.3 })],
+    [0.32, K({ ox: -2, lean: -0.16, head: -0.1, armF: -2.35, wrist: -1.15, squash: 0.94, armB: 0.55, legB: 0.6 })],
+    [0.44, K({ ox: 4, lean: 0.2, head: 0.1, armF: 0.95, wrist: 1.0, squash: 1.07, armB: -0.5, legF: 0.9 })],
+    [0.62, K({ ox: 2.4, lean: 0.1, head: 0.04, armF: 0.72, wrist: 0.78, squash: 1, armB: -0.2, legF: 0.4 })],
+    [0.82, K({ ox: 0.6, lean: -0.03, armF: 0.2, wrist: 0.16, squash: 0.99, armB: 0.06 })],
     [1.00, K({})],
   ],
   eases: [easeInQuad, easeInOutCubic, easeOutQuint, easeOutCubic, easeInOutCubic, easeInOutCubic],
 };
 
-/** Niệm phép: nâng tay tụ lực → phóng ra → thu về. */
+/** Niệm phép: hai tay nâng lên tụ lực trước ngực → đẩy ra → thu về. */
 const CAST_TRACK: Track = {
   keys: [
     [0.00, K({})],
-    [0.42, K({ ox: -4, lean: -0.09, spine: -0.14, head: -0.16, sF: -1.95, eF: 0.92, sB: 0.44, squash: 0.98, kB: 0.16, charge: 1 })],
-    [0.58, K({ ox: 6, lean: -0.02, spine: 0.06, head: -0.04, sF: -1.05, eF: 0.1, sB: 0.2, squash: 1.03, charge: 0.25 })],
-    [0.74, K({ ox: 2, lean: 0, spine: 0.02, head: 0, sF: -0.75, eF: 0.16, sB: 0.18, squash: 1 })],
+    [0.42, K({ oy: -0.8, lean: -0.05, head: -0.14, armF: -1.75, armB: -1.6, squash: 0.97, charge: 1 })],
+    [0.58, K({ oy: 0.4, head: -0.04, armF: -1.05, armB: -0.95, squash: 1.05, charge: 0.3 })],
+    [0.74, K({ armF: -0.6, armB: -0.5, squash: 1 })],
     [1.00, K({})],
   ],
   eases: [easeOutCubic, easeOutQuint, easeOutCubic, easeInOutCubic],
 };
 
-/** Lấy mẫu chuỗi khung khoá tại thời điểm q — liên tục trên toàn miền [0,1]. */
 function sampleTrack(tr: Track, q: number): ActKey {
   const { keys, eases } = tr;
   let i = 0;
@@ -127,60 +130,46 @@ function sampleTrack(tr: Track, q: number): ActKey {
   const k = eases[i](clamp(raw, 0, 1));
   const L = (x: number, y: number): number => x + (y - x) * k;
   return {
-    ox: L(a.ox, b.ox), oy: L(a.oy, b.oy), lean: L(a.lean, b.lean),
-    spine: L(a.spine, b.spine), head: L(a.head, b.head),
-    sF: L(a.sF, b.sF), eF: L(a.eF, b.eF), sB: L(a.sB, b.sB),
+    ox: L(a.ox, b.ox), oy: L(a.oy, b.oy), lean: L(a.lean, b.lean), head: L(a.head, b.head),
+    armF: L(a.armF, b.armF), armB: L(a.armB, b.armB),
     wrist: L(a.wrist, b.wrist), squash: L(a.squash, b.squash), charge: L(a.charge, b.charge),
-    hB: L(a.hB, b.hB), kB: L(a.kB, b.kB), hF: L(a.hF, b.hF), kF: L(a.kF, b.kF),
+    legB: L(a.legB, b.legB), legF: L(a.legF, b.legF),
   };
 }
 
 function applyKey(p: Pose, k: ActKey): void {
-  p.ox += k.ox;
-  p.oy += k.oy;
-  p.lean += k.lean;
-  p.spine += k.spine;
-  p.head += k.head;
-  p.arms[1] = [k.sF, k.eF];
-  p.arms[0] = [k.sB, p.arms[0][1]];
+  p.ox += k.ox; p.oy += k.oy;
+  p.lean += k.lean; p.head += k.head;
+  p.armF = k.armF; p.armB = k.armB;
   p.wrist += k.wrist;
   p.squash *= k.squash;
   p.charge = k.charge;
-  p.legs[0][0] += k.hB;
-  p.legs[0][1] += k.kB;
-  p.legs[1][0] += k.hF;
-  p.legs[1][1] += k.kF;
+  p.legB += k.legB; p.legF += k.legF;
 }
 
 export function solvePose(a: AnimState): Pose {
   const p = basePose();
   const t = a.t + a.seed * 1.7;
 
-  // nền: thở + dồn trọng tâm
-  const breathe = Math.sin(t * 1.55);
-  p.oy = breathe * 0.7;
-  p.ox = Math.sin(t * 0.72) * 0.6;
-  p.spine = breathe * 0.022;
-  p.head = Math.sin(t * 1.55 + 0.6) * 0.035;
-  p.arms[0] = [IDLE_ARM + breathe * 0.05, IDLE_ELBOW];
-  p.arms[1] = [IDLE_ARM + Math.sin(t * 1.55 + 0.9) * 0.05, IDLE_ELBOW];
+  // Nền: nhịp thở 2 khung. Pixel-art không nhấp nhô liên tục mà NHẢY giữa hai
+  // vị trí — đó là lý do sprite kiểu Stardew nhìn "sống" dù chỉ có hai khung.
+  const breath = Math.sin(t * 1.5) > 0 ? 0 : -1;
+  p.oy = breath * 0.5;
+  p.head = Math.sin(t * 1.5 + 0.6) * 0.03;
+  p.armB = IDLE_ARM + Math.sin(t * 1.5) * 0.06;
+  p.armF = IDLE_ARM + Math.sin(t * 1.5 + 0.9) * 0.06;
 
-  // ---- di chuyển: chu kỳ bước chân ----
+  // ---- di chuyển: chu kỳ nhấc chân ----
   const speed = Math.abs(a.vx);
   if (speed > 4 || a.action === 'walk') {
-    const amp = clamp(speed / 150, 0.35, 1.15);
+    const amp = clamp(speed / 150, 0.4, 1.2);
     const th = a.gait * TAU;
-    const hipB = 0.62 * amp * Math.sin(th);
-    const hipF = 0.62 * amp * Math.sin(th + Math.PI);
-    const kneeOf = (ph: number): number => 0.06 + 0.72 * amp * Math.max(0, Math.sin(ph - 1.15));
-    p.legs = [[hipB, kneeOf(th)], [hipF, kneeOf(th + Math.PI)]];
-    // thân nhún 2 nhịp mỗi chu kỳ + ngả theo hướng chạy
-    p.oy = -(1 - Math.abs(Math.cos(th))) * 2.6 * amp;
-    p.lean = clamp(a.vx * 0.0013, -0.16, 0.16);
-    p.spine += p.lean * 0.4;
-    // tay vung ngược chân cùng bên
-    p.arms[0] = [IDLE_ARM - hipB * 0.85, IDLE_ELBOW + 0.18 * amp];
-    p.arms[1] = [IDLE_ARM - hipF * 0.85, IDLE_ELBOW + 0.18 * amp];
+    p.legB = Math.max(0, Math.sin(th)) * 2.2 * amp;
+    p.legF = Math.max(0, Math.sin(th + Math.PI)) * 2.2 * amp;
+    p.oy = -(Math.abs(Math.sin(th)) > 0.5 ? 1 : 0) * amp;
+    p.lean = clamp(a.vx * 0.0009, -0.1, 0.1);
+    p.armB = IDLE_ARM - Math.sin(th) * 0.5 * amp;
+    p.armF = IDLE_ARM + Math.sin(th) * 0.5 * amp;
   }
 
   const q = clamp(a.actionT, 0, 1);
@@ -190,167 +179,69 @@ export function solvePose(a: AnimState): Pose {
     applyKey(p, sampleTrack(CAST_TRACK, q));
   } else if (a.action === 'hurt') {
     const k = 1 - easeOutCubic(q);
-    p.ox -= 9 * k;
-    p.lean -= 0.24 * k;
-    p.head -= 0.3 * k;
-    p.spine -= 0.16 * k;
-    p.arms[1][0] += 0.5 * k;
-    p.legs[1][1] += 0.3 * k;
+    p.ox -= 2.4 * k;
+    p.lean -= 0.16 * k;
+    p.head -= 0.24 * k;
+    p.armF += 0.5 * k;
     p.squash = 1 - 0.06 * k;
   } else if (a.action === 'dead') {
     const k = easeOutCubic(q);
-    p.lean = -1.42 * k;
-    p.oy = -2 * Math.sin(q * Math.PI) * 6;
-    p.ox = -14 * k;
+    p.lean = -1.4 * k;
+    p.oy = -Math.sin(q * Math.PI) * 4;
+    p.ox = -3.5 * k;
     p.head = 0.4 * k;
-    p.arms[0] = [-0.9 * k, 0.2];
-    p.arms[1] = [1.0 * k, 0.2];
-    p.legs = [[-0.5 * k, 0.5 * k], [0.4 * k, 0.3 * k]];
+    p.armB = -0.9 * k; p.armF = 1 * k;
     p.fade = 1 - k * 0.62;
   } else if (a.action === 'spawn') {
     const k = easeOutCubic(q);
-    p.squash = lerp(1.45, 1, k);
-    p.oy -= (1 - k) * 26;
+    p.squash = lerp(1.4, 1, k);
+    p.oy -= (1 - k) * 8;
     p.fade = Math.min(1, q * 2.4);
   }
 
   return p;
 }
 
-// ---------- nguyên thủy vẽ ----------
-
-/** Khối trụ có ánh sáng bên: viền tối, thân gradient, sọc sáng cạnh trước. */
-function seg(
-  ctx: CanvasRenderingContext2D,
-  ax: number, ay: number, bx: number, by: number,
-  w: number, base: string, rim?: string,
-): void {
-  const dx = bx - ax, dy = by - ay;
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = -dy / len, ny = dx / len; // pháp tuyến
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = w + 2.4;
-  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-  ctx.strokeStyle = base;
-  ctx.lineWidth = w;
-  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-  // bóng đổ phía sau
-  const o = w * 0.27;
-  ctx.strokeStyle = darken(base, 0.34);
-  ctx.lineWidth = w * 0.42;
-  ctx.beginPath(); ctx.moveTo(ax - nx * o, ay - ny * o); ctx.lineTo(bx - nx * o, by - ny * o); ctx.stroke();
-  // cạnh đón sáng
-  ctx.strokeStyle = lighten(base, 0.3);
-  ctx.lineWidth = w * 0.24;
-  ctx.beginPath(); ctx.moveTo(ax + nx * o, ay + ny * o); ctx.lineTo(bx + nx * o, by + ny * o); ctx.stroke();
-  if (rim) {
-    ctx.strokeStyle = rim;
-    ctx.lineWidth = w * 0.16;
-    ctx.beginPath();
-    ctx.moveTo(ax - nx * w * 0.44, ay - ny * w * 0.44);
-    ctx.lineTo(bx - nx * w * 0.44, by - ny * w * 0.44);
-    ctx.stroke();
-  }
-}
-
-/** Chuỗi 2 đốt (đùi–cẳng, cánh tay–cẳng tay) trả về vị trí đầu mút. */
-function chain(
-  ctx: CanvasRenderingContext2D, root: Joint,
-  a0: number, l0: number, a1: number, l1: number,
-  w0: number, w1: number, base: string, rim?: string,
-): { mid: Joint; end: Joint } {
-  const d0 = dir(a0, l0);
-  const mid = { x: root.x + d0.x, y: root.y + d0.y };
-  const d1 = dir(a0 + a1, l1);
-  const end = { x: mid.x + d1.x, y: mid.y + d1.y };
-  seg(ctx, root.x, root.y, mid.x, mid.y, w0, base, rim);
-  seg(ctx, mid.x, mid.y, end.x, end.y, w1, base, rim);
-  return { mid, end };
-}
-
-function ellipse(
-  ctx: CanvasRenderingContext2D, x: number, y: number,
-  rx: number, ry: number, rot: number, fill: string | CanvasGradient, stroke?: string, lw = 2,
-): void {
-  ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, rot, 0, TAU);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
-}
-
-/**
- * Quầng sáng thay cho `ctx.shadowBlur`.
- * shadowBlur phải dựng lại bộ đệm mờ cho từng lần vẽ; ở đây có tới hàng trăm
- * chi tiết phát sáng mỗi khung hình nên hai vòng tròn alpha thấp vừa đủ đẹp
- * mà rẻ hơn nhiều bậc.
- */
-function glow(
-  ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, strength = 1,
-): void {
-  const a = ctx.globalAlpha;
-  ctx.fillStyle = alpha(color, 0.16 * strength);
-  ctx.beginPath(); ctx.arc(x, y, r * 2.5, 0, TAU); ctx.fill();
-  ctx.fillStyle = alpha(color, 0.26 * strength);
-  ctx.beginPath(); ctx.arc(x, y, r * 1.5, 0, TAU); ctx.fill();
-  ctx.globalAlpha = a;
-}
-
-// ============ ANH HÙNG ============
-
-/** Toạ độ bàn tay cầm vũ khí ứng với một tư thế — dùng cả cho vệt kiếm. */
-function handOf(p: Pose): Joint {
-  const sho = { x: SHO_X + p.spine * 6, y: SHO_Y };
-  const d0 = dir(p.arms[1][0], UPPER);
-  const el = { x: sho.x + d0.x, y: sho.y + d0.y };
-  const d1 = dir(p.arms[1][0] + p.arms[1][1], FORE);
-  return { x: el.x + d1.x, y: el.y + d1.y };
-}
-
+// ============================================================================
+// VŨ KHÍ — bảng chất liệu theo bậc rèn
+// ============================================================================
+/** Chiều dài lưỡi (ô) của từng loại. */
 const WEAPON_LEN: Record<WeaponKind, number> = {
-  sword: 44, spear: 60, daggers: 20, staff: 50, bow: 0, orb: 0, shield: 0,
-  greatsword: 58, scythe: 54, twinblade: 34, hammer: 46, none: 0,
+  sword: 14, spear: 19, daggers: 7, staff: 16, bow: 0, orb: 0, shield: 0,
+  greatsword: 18, scythe: 17, twinblade: 11, hammer: 14, none: 0,
 };
-/** Các loại cầm hai tay hoặc lưỡi dài thì khi nghỉ phải chúc xuống nhiều hơn. */
+/** Góc nghỉ: loại nặng hoặc lưỡi dài thì chúc xuống nhiều hơn. */
 const WEAPON_REST: Record<WeaponKind, number> = {
-  sword: 2.3, spear: 2.3, greatsword: 2.45, scythe: 2.5, hammer: 2.4,
-  twinblade: 0.9, daggers: 0.7, staff: 0, bow: 0, orb: 0, shield: 0, none: 0,
+  sword: 0.35, spear: 0.1, greatsword: 0.5, scythe: 0.45, hammer: 0.42,
+  twinblade: 0.3, daggers: 0.25, staff: 0, bow: 0, orb: 0, shield: 0, none: 0,
 };
-/** Vũ khí nào có vệt chém khi bổ xuống. */
 const WEAPON_TRAIL = new Set<WeaponKind>(['sword', 'spear', 'daggers', 'greatsword', 'scythe', 'twinblade', 'hammer']);
 
 /**
- * Bảng chất liệu theo bậc vũ khí (0 Thường … 9 Siêu Thoát).
- *
- * Mỗi bậc bật thêm đúng MỘT lớp mới thay vì đổi hẳn cách vẽ, nên nhìn hai bậc
- * liền nhau là thấy ngay cái gì vừa được thêm vào — đó mới là thứ khiến việc
- * lột xác lên bậc đáng nhớ. Thứ tự bật: quầng → ấn văn → tia lửa → dải năng
- * lượng chạy dọc lưỡi → vành khắc quanh chuôi → lõi nứt phát sáng.
+ * Mỗi bậc rèn bật thêm đúng MỘT lớp mới thay vì đổi hẳn cách vẽ, nên nhìn hai
+ * bậc liền nhau là thấy ngay cái gì vừa được thêm vào.
+ * Thứ tự bật: quầng → ấn văn → tia lửa → dải năng lượng → vành ấn → lõi nứt.
  */
 interface WeaponSkin {
   edge: string; core: string;
   glowR: number;
   runes: boolean;
   sparks: boolean;
-  /** Dải sáng chạy dọc thân lưỡi (bậc 5 trở lên). */
   ribbon: boolean;
-  /** Vành ấn quay quanh chuôi (bậc 7 trở lên). */
   halo: boolean;
-  /** Lõi nứt ra ánh sáng, đổi màu theo thời gian (bậc 9). */
   fracture: boolean;
 }
 const WEAPON_TIER_LOOK: WeaponSkin[] = [
-  { edge: '#8b93a5', core: '#d5dbe7', glowR: 0, runes: false, sparks: false, ribbon: false, halo: false, fracture: false },
-  { edge: '#7fb6d8', core: '#e8f4ff', glowR: 5, runes: false, sparks: false, ribbon: false, halo: false, fracture: false },
-  { edge: '#e0a24a', core: '#fff0cf', glowR: 8, runes: false, sparks: false, ribbon: false, halo: false, fracture: false },
-  { edge: '#e05ac0', core: '#ffdcf6', glowR: 12, runes: true, sparks: false, ribbon: false, halo: false, fracture: false },
-  { edge: '#7de05a', core: '#e6ffdc', glowR: 17, runes: true, sparks: true, ribbon: false, halo: false, fracture: false },
-  { edge: '#ffd24a', core: '#fff6d0', glowR: 21, runes: true, sparks: true, ribbon: true, halo: false, fracture: false },
-  { edge: '#58f5ff', core: '#e6feff', glowR: 25, runes: true, sparks: true, ribbon: true, halo: false, fracture: false },
-  { edge: '#b14bff', core: '#f2e2ff', glowR: 30, runes: true, sparks: true, ribbon: true, halo: true, fracture: false },
-  { edge: '#ff6a2a', core: '#ffe4cf', glowR: 35, runes: true, sparks: true, ribbon: true, halo: true, fracture: false },
-  { edge: '#fff2fb', core: '#ffffff', glowR: 42, runes: true, sparks: true, ribbon: true, halo: true, fracture: true },
+  { edge: '#93a2b5', core: '#e2e8f0', glowR: 0, runes: false, sparks: false, ribbon: false, halo: false, fracture: false },
+  { edge: '#7fc6e8', core: '#e8f6ff', glowR: 3, runes: false, sparks: false, ribbon: false, halo: false, fracture: false },
+  { edge: '#eab04f', core: '#fff2d4', glowR: 4, runes: false, sparks: false, ribbon: false, halo: false, fracture: false },
+  { edge: '#e668c8', core: '#ffe0f7', glowR: 6, runes: true, sparks: false, ribbon: false, halo: false, fracture: false },
+  { edge: '#88e864', core: '#ecffe2', glowR: 8, runes: true, sparks: true, ribbon: false, halo: false, fracture: false },
+  { edge: '#ffd75c', core: '#fff8dc', glowR: 10, runes: true, sparks: true, ribbon: true, halo: false, fracture: false },
+  { edge: '#5ef7ff', core: '#eaffff', glowR: 12, runes: true, sparks: true, ribbon: true, halo: false, fracture: false },
+  { edge: '#bb60ff', core: '#f5e8ff', glowR: 14, runes: true, sparks: true, ribbon: true, halo: true, fracture: false },
+  { edge: '#ff7a3c', core: '#ffe9d6', glowR: 16, runes: true, sparks: true, ribbon: true, halo: true, fracture: false },
+  { edge: '#fff4fc', core: '#ffffff', glowR: 19, runes: true, sparks: true, ribbon: true, halo: true, fracture: true },
 ];
 
 /** Bảng màu của skin vũ khí mua ở Cửa Hàng — chỉ phủ màu, không đổi lớp nào. */
@@ -363,15 +254,13 @@ const WSKIN_PALETTE: Record<string, { edge: string; core: string; element: strin
 };
 
 /**
- * Chất liệu lưỡi cuối cùng = bậc rèn (quyết định CÓ những lớp nào) phủ lên
- * bảng màu của skin (quyết định những lớp đó MÀU GÌ).
- * Tách hai trục như vậy nên một bộ skin mua một lần là dùng được với mọi bậc,
- * và bậc cao vẫn nhìn ra là bậc cao dù đang khoác skin nào.
+ * Chất liệu lưỡi = bậc rèn (quyết định CÓ những lớp nào) phủ lên bảng màu của
+ * skin (quyết định những lớp đó MÀU GÌ). Tách hai trục nên một bộ skin mua một
+ * lần dùng được với mọi bậc, và bậc cao vẫn nhìn ra là bậc cao dù khoác skin nào.
  */
 function skinOf(look: ChibiLook, a?: AnimState): WeaponSkin {
   const base = WEAPON_TIER_LOOK[clamp(look.weaponTier ?? 0, 0, WEAPON_TIER_LOOK.length - 1)];
   const pal = look.weaponSkin ? WSKIN_PALETTE[look.weaponSkin] : undefined;
-  // Bậc Siêu Thoát không có màu cố định: lưỡi trôi giữa hai cực suốt thời gian.
   const live = base.fracture && a
     ? { ...base, edge: mix('#ff4fd8', '#58f5ff', (Math.sin(a.t * 0.9) + 1) / 2) }
     : base;
@@ -381,91 +270,600 @@ function skinOf(look: ChibiLook, a?: AnimState): WeaponSkin {
     ...live,
     edge: pal.edge,
     core: pal.core,
-    // Skin đắt tiền tự nó đã dày hiệu ứng, nên nâng cả những lớp mà bậc rèn
-    // chưa mở — người bỏ tiền thấy khác ngay ở bậc thấp.
-    glowR: Math.max(base.glowR, 6 + fx * 6),
+    glowR: Math.max(base.glowR, 3 + fx * 3),
     runes: base.runes || fx >= 2,
     sparks: base.sparks || fx >= 2,
     ribbon: base.ribbon || fx >= 3,
     halo: base.halo || fx >= 4,
   };
 }
-/** Nguyên tố của skin vũ khí — quyết định kiểu hạt bay quanh lưỡi. */
 const elementOf = (look: ChibiLook): string =>
   (look.weaponSkin ? WSKIN_PALETTE[look.weaponSkin]?.element : undefined) ?? 'none';
 
-/** Gradient kim loại lấy màu theo bậc vũ khí. */
-function bladeGrad(
-  ctx: CanvasRenderingContext2D, sk: WeaponSkin, halfWidth: number, edge = sk.edge,
-): CanvasGradient {
-  const g = ctx.createLinearGradient(-halfWidth, 0, halfWidth, 0);
-  g.addColorStop(0, darken(edge, 0.45));
-  g.addColorStop(0.32, edge);
-  g.addColorStop(0.55, sk.core);
-  g.addColorStop(0.78, edge);
-  g.addColorStop(1, darken(edge, 0.5));
-  return g;
+// ============================================================================
+// ANH HÙNG
+// ============================================================================
+
+/** Vị trí bàn tay cầm vũ khí ứng với một tư thế (đơn vị ô). */
+function handOf(p: Pose, side: 1 | -1): { x: number; y: number } {
+  const ang = side > 0 ? p.armF : p.armB;
+  const sx = side * (BODY.torsoW / 2 + BODY.armW / 2 - 0.5);
+  const sy = BODY.shoulderY + 1;
+  return {
+    x: sx + Math.sin(ang * side) * side * (BODY.armLen - 1),
+    y: sy + Math.cos(ang) * (BODY.armLen - 1),
+  };
+}
+
+type BuildKind = 'light' | 'heavy' | 'robe' | 'ranger';
+
+export function drawHero(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
+  const p = solvePose(a);
+  const s = a.scale;
+  const sfx = clamp(look.skinFx ?? 0, 0, 5);
+  const evo = look.evoTier ?? 0;
+
+  ctx.save();
+  // ---- bóng đổ: khối pixel dẹt, co lại khi nhân vật nhấc lên ----
+  const lift = clamp(-p.oy / 4, 0, 1);
+  ctx.globalAlpha = (0.34 - lift * 0.12) * p.fade;
+  const shW = 24 * s * (1 - lift * 0.2);
+  ctx.fillStyle = '#1b1426';
+  ctx.fillRect(-shW / 2, -1.5 * s, shW, 4 * s);
+  ctx.fillRect(-shW / 2 + 3 * s, -3.5 * s, shW - 6 * s, 7 * s);
+  ctx.globalAlpha = 1;
+
+  // Từ đây trở đi mọi toạ độ tính bằng Ô.
+  ctx.save();
+  ctx.scale(ART * s * a.facing, ART * s);
+  ctx.globalAlpha = p.fade;
+
+  // ---- trận đồ dưới chân (trang phục Cửa Hàng) — nằm sát mặt đất ----
+  if (sfx >= 1) drawGroundSigil(ctx, look, a, sfx, p.fade);
+  // ---- lưu ảnh khi ra đòn (trang phục bậc 3+) ----
+  if (sfx >= 3 && (a.action === 'attack' || a.action === 'cast')) drawAfterimage(ctx, look, a, sfx);
+
+  // ---- hào quang nền ----
+  const pulse = 0.24 + 0.1 * (Math.sin(a.t * 3.4 + a.seed) > 0 ? 1 : 0.4);
+  pxGlow(ctx, 0, -18, 22, look.aura, pulse * p.fade * 1.4);
+
+  // Trúng đòn: loé đỏ PHÍA SAU nhân vật — phủ lên trên là mất hình.
+  if (a.hurt > 0) pxGlow(ctx, 0, -20, 20, '#ff8494', a.hurt * 2);
+
+  // gốc: lệch + ngả + squash
+  ctx.translate(p.ox, p.oy);
+  ctx.translate(0, BODY.torsoY);
+  ctx.rotate(p.lean * 0.5);
+  ctx.scale(1 / p.squash, p.squash);
+  ctx.translate(0, -BODY.torsoY);
+
+  if (evo >= 4) drawEvoWings(ctx, look.aura, a, evo);
+  if (look.cape) drawCape(ctx, look.cape, a, p);
+
+  // Dáng người suy ra từ vũ khí: pháp sư áo choàng dài, thuẫn thủ vai to,
+  // cung thủ đeo ống tên. Cùng bộ khung nhưng bóng dáng khác hẳn nhau.
+  const build: BuildKind = look.weapon === 'staff' || look.weapon === 'orb' ? 'robe'
+    : look.weapon === 'shield' ? 'heavy'
+      : look.weapon === 'bow' ? 'ranger' : 'light';
+
+  if (build === 'ranger') drawQuiver(ctx, look);
+
+  drawLegs(ctx, look, p, build);
+  drawTorso(ctx, look, p, build);
+
+  // tay sau (trái màn hình) — cầm khiên / đoản đao phụ
+  const handB = drawArm(ctx, -1, p.armB, look, p);
+  if (look.weapon === 'shield') drawShield(ctx, handB, look);
+  if (look.weapon === 'daggers') drawDagger(ctx, handB, look, a, -1, 0.85);
+
+  drawHead(ctx, look, a, p);
+
+  // tay trước (phải màn hình) — cầm vũ khí chính
+  const handF = drawArm(ctx, 1, p.armF, look, p);
+  drawWeapon(ctx, look, a, p, handF);
+
+  if (evo >= 2) drawEvoRunes(ctx, look.aura, a, evo);
+  if (evo >= 6) drawEvoHalo(ctx, look.aura, a, evo);
+  if (sfx >= 1) drawSkinMotes(ctx, look, a, sfx);
+
+  // ---- lớp phủ băng / choáng ----
+  if (a.frozen > 0) {
+    ctx.globalAlpha = 0.36 * p.fade;
+    ctx.fillStyle = '#96d7ff';
+    ctx.fillRect(-8, -36, 16, 36);
+    ctx.fillStyle = '#d8f2ff';
+    ctx.fillRect(-8, -36, 1, 36);
+    ctx.fillRect(7, -36, 1, 36);
+    ctx.globalAlpha = p.fade;
+  }
+  ctx.restore();
+
+  if (a.action === 'spawn') {
+    ctx.globalAlpha = (1 - a.actionT) * 0.7;
+    ctx.fillStyle = look.aura;
+    ctx.fillRect(-9 * s, -132 * s, 18 * s, 132 * s);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+// ---------- chân ----------
+function drawLegs(ctx: CanvasRenderingContext2D, look: ChibiLook, p: Pose, build: BuildKind): void {
+  const pants = ramp(look.outfit2);
+  const boot = ramp(darken(look.outfit2, 0.35));
+  const legs: Array<[number, number]> = [[-4, p.legB], [1, p.legF]];
+  for (const [x, lift] of legs) {
+    const top = BODY.legTop;
+    const bot = -Math.round(lift);
+    if (bot - top <= 0) continue;
+    box(ctx, x, top, BODY.legW, bot - top, pants);
+    // ủng: ba ô cuối luôn tối hơn, giúp chân "chạm đất" rõ ràng
+    box(ctx, x, bot - 3, BODY.legW, 3, boot);
+  }
+  // áo choàng dài của pháp sư trùm gần hết chân
+  if (build === 'robe') {
+    const rb = ramp(look.outfit);
+    box(ctx, -6, -14, 12, 11, rb);
+    r(ctx, -6, -4, 12, 1, rb.dark);
+    dither(ctx, -5, -12, 10, 8, rb.lite, 0.25, 1);
+  }
+}
+
+// ---------- thân ----------
+function drawTorso(
+  ctx: CanvasRenderingContext2D, look: ChibiLook, p: Pose, build: BuildKind,
+): void {
+  const { torsoX, torsoY, torsoW, torsoH } = BODY;
+  const out = ramp(look.outfit);
+  const wide = build === 'heavy' ? 1 : 0;
+  box(ctx, torsoX - wide, torsoY, torsoW + wide * 2, torsoH, out);
+
+  // thắt lưng + khoá — chi tiết nhỏ nhưng cắt thân làm hai, sprite hết "hộp"
+  const belt = ramp(darken(look.outfit2, 0.15));
+  box(ctx, torsoX - wide, torsoY + torsoH - 3, torsoW + wide * 2, 2, belt);
+  r(ctx, -1, torsoY + torsoH - 3, 2, 2, lighten(look.aura, 0.25));
+
+  // cổ áo
+  box(ctx, torsoX + 2, torsoY, torsoW - 4, 2, ramp(look.outfit2));
+
+  if (build === 'heavy') {
+    const pl = ramp(lighten(look.outfit2, 0.12));
+    box(ctx, torsoX - wide - 2, torsoY, 3, 4, pl);
+    box(ctx, torsoX + torsoW + wide - 1, torsoY, 3, 4, pl);
+  }
+  // huy hiệu ngực lấy màu hào quang — nhận diện độ hiếm từ xa
+  r(ctx, -1, torsoY + 3, 2, 2, look.aura);
+  r(ctx, -1, torsoY + 3, 1, 1, lighten(look.aura, 0.4));
+
+  if (p.charge > 0.02) pxGlow(ctx, 0, torsoY + 4, 10 * p.charge, look.aura, p.charge * 2.2);
+}
+
+// ---------- tay ----------
+function drawArm(
+  ctx: CanvasRenderingContext2D, side: 1 | -1, ang: number, look: ChibiLook, p: Pose,
+): { x: number; y: number } {
+  const sleeve = ramp(look.outfit);
+  const skin = ramp(look.skin);
+  const sx = side * (BODY.torsoW / 2 + BODY.armW / 2 - 0.5);
+  ctx.save();
+  ctx.translate(sx, BODY.shoulderY + 1);
+  ctx.rotate(-ang * side);
+  box(ctx, -1.5, 0, BODY.armW, BODY.armLen - 3, sleeve);
+  box(ctx, -1.5, BODY.armLen - 4, BODY.armW, 3, skin);
+  ctx.restore();
+  return handOf(p, side);
+}
+
+// ---------- đầu ----------
+function drawHead(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, p: Pose): void {
+  const { headX, headY, headW, headH, neckY } = BODY;
+  const skin = ramp(look.skin);
+
+  ctx.save();
+  ctx.translate(0, neckY);
+  ctx.rotate(p.head * 0.6);
+  ctx.translate(0, -neckY);
+
+  // cổ
+  box(ctx, -2, neckY - 1, 4, 2, ramp(darken(look.skin, 0.18)));
+
+  drawHairBack(ctx, look, a);
+  roundBox(ctx, headX, headY, headW, headH, skin);
+
+  // ---- mặt ----
+  const blink = Math.sin(a.t * 0.9 + a.seed * 3) > 0.965;
+  const dark = mix(darken(look.eyes, 0.5), OUTLINE, 0.4);
+  for (const sd of [-1, 1] as const) {
+    const ex = sd < 0 ? -4 : 1;
+    if (blink) {
+      r(ctx, ex, headY + 5, 3, 1, dark);
+    } else {
+      r(ctx, ex, headY + 4, 3, 3, '#fdfaf4');
+      r(ctx, ex + (sd < 0 ? 1 : 0), headY + 4, 2, 3, look.eyes);
+      r(ctx, ex + (sd < 0 ? 1 : 0), headY + 4, 1, 1, lighten(look.eyes, 0.55));
+      r(ctx, ex, headY + 3, 3, 1, dark);
+    }
+  }
+  // miệng + má ửng — hai chi tiết này là toàn bộ "sự dễ thương" của kiểu Stardew
+  r(ctx, -1, headY + 8, 2, 1, mix(darken(look.skin, 0.45), '#7a3b3b', 0.5));
+  const a0 = ctx.globalAlpha;
+  ctx.globalAlpha = a0 * 0.5;
+  r(ctx, -5, headY + 7, 2, 1, '#ff9a9a');
+  r(ctx, 3, headY + 7, 2, 1, '#ff9a9a');
+  ctx.globalAlpha = a0;
+
+  drawHairFront(ctx, look, a);
+  drawAccessory(ctx, look, a);
+  ctx.restore();
+}
+
+// ---------- tóc ----------
+const hairSway = (a: AnimState, k = 1): number =>
+  Math.round(Math.sin(a.t * 1.6 + a.seed) * k);
+
+function drawHairBack(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
+  const st = look.hairStyle;
+  if (st === 'none') return;
+  const h = ramp(look.hair);
+  const { headX, headY, headW } = BODY;
+  const sw = hairSway(a);
+  if (st === 'long') {
+    box(ctx, headX - 1, headY + 1, headW + 2, 16, h);
+    r(ctx, headX + sw, headY + 15, headW, 2, h.dark);
+  } else if (st === 'pony') {
+    box(ctx, headX + headW - 1, headY + 2, 3, 12 + sw, h);
+    r(ctx, headX + headW + 1, headY + 13 + sw, 2, 3, h.dark);
+  } else if (st === 'twin') {
+    box(ctx, headX - 3, headY + 3, 3, 10 + sw, h);
+    box(ctx, headX + headW, headY + 3, 3, 10 - sw, h);
+  } else if (st === 'wild') {
+    box(ctx, headX - 2, headY, headW + 4, 9, h);
+    for (let i = 0; i < 4; i++) r(ctx, headX - 3 + i * 5, headY + 6 + (i % 2), 3, 5, h.dark);
+  } else if (st === 'hood') {
+    box(ctx, headX - 2, headY - 1, headW + 4, 13, ramp(look.outfit2));
+  } else if (st === 'bun') {
+    box(ctx, headX - 1, headY + 1, headW + 2, 8, h);
+  }
+}
+
+function drawHairFront(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
+  const st = look.hairStyle;
+  if (st === 'none') return;
+  const h = ramp(look.hair);
+  const { headX, headY, headW } = BODY;
+  const sw = hairSway(a);
+
+  if (st === 'hood') {
+    const c = ramp(look.outfit2);
+    // mũ trùm: che trán và hai bên, chừa đúng khoảng mắt
+    box(ctx, headX - 1, headY - 2, headW + 2, 5, c);
+    box(ctx, headX - 2, headY + 1, 3, 7, c);
+    box(ctx, headX + headW - 1, headY + 1, 3, 7, c);
+    r(ctx, headX, headY + 3, headW, 1, alpha('#000000', 0.28));
+    return;
+  }
+
+  // phần mái chung cho mọi kiểu
+  box(ctx, headX, headY - 1, headW, 4, h);
+  r(ctx, headX + 1, headY - 1, headW - 3, 1, h.hi);
+
+  if (st === 'spiky') {
+    for (let i = 0; i < 4; i++) box(ctx, headX + 1 + i * 3, headY - 3 - (i % 2), 2, 3 + (i % 2), h);
+  } else if (st === 'mohawk') {
+    box(ctx, -2, headY - 6, 4, 7, h);
+    r(ctx, -1, headY - 6, 2, 2, h.hi);
+  } else if (st === 'bun') {
+    box(ctx, -3 + sw, headY - 5, 6, 4, h);
+    r(ctx, -2 + sw, headY - 5, 3, 1, h.hi);
+  } else if (st === 'long') {
+    box(ctx, headX - 1, headY + 2, 2, 9, h);
+    box(ctx, headX + headW - 1, headY + 2, 2, 9, h);
+  } else if (st === 'twin') {
+    box(ctx, headX - 1, headY + 1, 2, 4, h);
+    box(ctx, headX + headW - 1, headY + 1, 2, 4, h);
+  } else if (st === 'wild') {
+    for (let i = 0; i < 5; i++) box(ctx, headX - 1 + i * 3, headY - 4 + (i % 2) * 2, 2, 4, h);
+  } else if (st === 'pony') {
+    box(ctx, headX, headY - 2, headW - 2, 3, h);
+  }
+  // đường rẽ ngôi
+  r(ctx, headX + 3, headY - 1, 1, 3, h.dark);
+}
+
+// ---------- phụ kiện ----------
+function drawAccessory(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
+  const { headX, headY, headW } = BODY;
+  const acc = look.accessory;
+  if (acc === 'none') return;
+  if (acc === 'halo') {
+    const y = headY - 6 + (Math.sin(a.t * 1.8) > 0 ? 0 : -1);
+    pxGlow(ctx, 0, y, 7, '#ffe98a', 1.1);
+    pxRing(ctx, 0, y, 6, 0.42, '#ffe98a', 18);
+    pxRing(ctx, 0, y, 5, 0.42, '#fff6cf', 18);
+  } else if (acc === 'horns') {
+    const c = ramp('#e8dcc4');
+    for (const sd of [-1, 1] as const) {
+      const x = sd < 0 ? headX : headX + headW - 2;
+      box(ctx, x, headY - 2, 2, 3, c);
+      box(ctx, x + sd, headY - 5, 2, 3, c);
+    }
+  } else if (acc === 'crown') {
+    const c = ramp('#ffd23c');
+    box(ctx, headX + 1, headY - 4, headW - 2, 3, c);
+    for (let i = 0; i < 3; i++) box(ctx, headX + 2 + i * 4, headY - 6, 2, 2, c);
+    r(ctx, -1, headY - 3, 2, 2, '#ff4fd8');
+  } else if (acc === 'mask') {
+    box(ctx, headX, headY + 6, headW, 4, ramp(darken(look.outfit2, 0.25)));
+    r(ctx, headX + 1, headY + 7, headW - 2, 1, alpha('#ffffff', 0.14));
+  } else if (acc === 'ears') {
+    const c = ramp(look.hair);
+    box(ctx, headX + 1, headY - 4, 3, 4, c);
+    box(ctx, headX + headW - 4, headY - 4, 3, 4, c);
+    r(ctx, headX + 2, headY - 3, 1, 2, mix(look.hair, '#ff9a9a', 0.6));
+    r(ctx, headX + headW - 3, headY - 3, 1, 2, mix(look.hair, '#ff9a9a', 0.6));
+  } else if (acc === 'headband') {
+    const c = ramp(look.aura);
+    box(ctx, headX, headY + 2, headW, 2, c);
+    r(ctx, headX + headW, headY + 2, 3, 1 + (Math.sin(a.t * 3) > 0 ? 1 : 0), c.base);
+  }
+}
+
+// ---------- áo choàng ----------
+function drawCape(ctx: CanvasRenderingContext2D, cape: string, a: AnimState, p: Pose): void {
+  const c = ramp(cape);
+  const sw = Math.round(Math.sin(a.t * 1.9 + a.seed)) + Math.round(p.lean * 6);
+  box(ctx, -8, BODY.torsoY - 1, 16, 4, c);
+  box(ctx, -7 + sw, BODY.torsoY + 3, 14, 12, c);
+  // gấu áo lượn sóng — ba ô so le đủ để mắt đọc ra chuyển động
+  r(ctx, -7 + sw, BODY.torsoY + 15, 4, 2, c.dark);
+  r(ctx, -1 + sw, BODY.torsoY + 15, 4, 3, c.dark);
+  r(ctx, 4 + sw, BODY.torsoY + 15, 3, 2, c.dark);
+  dither(ctx, -6 + sw, BODY.torsoY + 4, 12, 10, c.lite, 0.2, 1);
+}
+
+// ---------- ống tên ----------
+function drawQuiver(ctx: CanvasRenderingContext2D, look: ChibiLook): void {
+  box(ctx, 5, BODY.torsoY + 1, 4, 10, ramp(darken(look.outfit2, 0.2)));
+  for (let i = 0; i < 3; i++) {
+    r(ctx, 5 + i, BODY.torsoY - 3, 1, 4, '#d8c8a8');
+    r(ctx, 5 + i, BODY.torsoY - 4, 1, 1, '#ff5a4a');
+  }
+}
+
+// ============================================================================
+// VŨ KHÍ
+// ============================================================================
+function drawWeapon(
+  ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, p: Pose,
+  hand: { x: number; y: number },
+): void {
+  const kind = look.weapon;
+  if (kind === 'none' || kind === 'shield') return;
+  const sk = skinOf(look, a);
+  const element = elementOf(look);
+
+  if (kind === 'bow') { drawBow(ctx, hand, look, a, sk); return; }
+  if (kind === 'orb') { drawOrb(ctx, hand, look, a, sk); return; }
+
+  ctx.save();
+  ctx.translate(hand.x, hand.y);
+  ctx.rotate(WEAPON_REST[kind] + p.wrist);
+
+  const len = WEAPON_LEN[kind];
+  if (kind === 'staff') drawStaff(ctx, look, a, sk);
+  else if (kind === 'daggers') drawDaggerBlade(ctx, sk, a, element);
+  else if (kind === 'spear') drawSpear(ctx, sk, a, len, element);
+  else if (kind === 'scythe') drawScythe(ctx, sk, a, len, element);
+  else if (kind === 'hammer') drawHammer(ctx, sk, a, len, element);
+  else if (kind === 'twinblade') drawTwinblade(ctx, sk, a, len, element);
+  else drawBlade(ctx, sk, a, len, kind === 'greatsword' ? 4 : 3, element);
+
+  ctx.restore();
+
+  if (a.action === 'attack' && WEAPON_TRAIL.has(kind)) drawSlashTrail(ctx, look, a, sk);
+}
+
+/** Chuôi + hộ thủ dùng chung cho mọi loại có cán. */
+function drawGrip(ctx: CanvasRenderingContext2D, w: number, sk: WeaponSkin): void {
+  box(ctx, -1, 0, 2, 4, ramp('#6a4530'));
+  box(ctx, -w, -1, w * 2, 2, ramp(mix('#c8b078', sk.edge, 0.4)));
+}
+
+/** Lưỡi thẳng: kiếm và đại đao. */
+function drawBlade(
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, w: number, element: string,
+): void {
+  bladeAura(ctx, sk, a, len, w, element);
+  const st = ramp(sk.edge);
+  const half = Math.floor(w / 2);
+  box(ctx, -half, -len, w, len, st);
+  // sống lưỡi sáng chạy giữa — dấu hiệu "kim loại" của pixel-art
+  r(ctx, 0, -len + 1, 1, len - 2, sk.core);
+  r(ctx, -half, -len, w, 1, sk.core);
+  drawGrip(ctx, half + 1, sk);
+}
+
+function drawSpear(
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, element: string,
+): void {
+  bladeAura(ctx, sk, a, len, 2, element);
+  box(ctx, -1, -len + 6, 2, len - 4, ramp('#7a5636'));
+  const st = ramp(sk.edge);
+  box(ctx, -1, -len, 2, 6, st);
+  r(ctx, 0, -len + 1, 1, 5, sk.core);
+  r(ctx, -2, -len + 5, 4, 1, st.dark);
+}
+
+function drawScythe(
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, element: string,
+): void {
+  bladeAura(ctx, sk, a, len, 3, element);
+  box(ctx, -1, -len, 2, len, ramp('#5e4630'));
+  const st = ramp(sk.edge);
+  // lưỡi hái: năm ô bậc thang cong ra phía trước
+  for (let i = 0; i < 5; i++) box(ctx, 1 + i, -len + (i < 3 ? 0 : i - 2), 2, 2, st);
+  r(ctx, 2, -len + 1, 4, 1, sk.core);
+}
+
+function drawHammer(
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, element: string,
+): void {
+  bladeAura(ctx, sk, a, len, 4, element);
+  box(ctx, -1, -len + 6, 2, len - 5, ramp('#6a4530'));
+  const st = ramp(sk.edge);
+  box(ctx, -4, -len, 8, 6, st);
+  r(ctx, -3, -len + 1, 6, 1, sk.core);
+  r(ctx, -4, -len + 5, 8, 1, st.dark);
+}
+
+function drawTwinblade(
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, element: string,
+): void {
+  bladeAura(ctx, sk, a, len, 3, element);
+  const st = ramp(sk.edge);
+  box(ctx, -1, -len, 2, len - 2, st);
+  box(ctx, -1, 2, 2, len - 6, st);
+  r(ctx, 0, -len + 1, 1, len - 4, sk.core);
+  box(ctx, -1, -2, 2, 4, ramp('#6a4530'));
+}
+
+function drawDaggerBlade(
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, element: string,
+): void {
+  bladeAura(ctx, sk, a, 7, 2, element);
+  const st = ramp(sk.edge);
+  box(ctx, -1, -7, 2, 7, st);
+  r(ctx, 0, -6, 1, 5, sk.core);
+  drawGrip(ctx, 2, sk);
+}
+
+/** Đoản đao ở tay phụ — nhỏ và mờ hơn để không tranh chấp với tay chính. */
+function drawDagger(
+  ctx: CanvasRenderingContext2D, at: { x: number; y: number }, look: ChibiLook, a: AnimState,
+  side: 1 | -1, alphaMul: number,
+): void {
+  const sk = skinOf(look, a);
+  const a0 = ctx.globalAlpha;
+  ctx.save();
+  ctx.globalAlpha = a0 * alphaMul;
+  ctx.translate(at.x, at.y);
+  ctx.rotate(side * 0.4);
+  drawDaggerBlade(ctx, sk, a, elementOf(look));
+  ctx.restore();
+  ctx.globalAlpha = a0;
+}
+
+function drawStaff(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, sk: WeaponSkin): void {
+  const shaft = ramp('#6d4c2f');
+  box(ctx, -1, -16, 2, 18, shaft);
+  const glowCol = sk.glowR > 0 ? sk.edge : look.aura;
+  const beat = Math.sin(a.t * 2.4 + a.seed) > 0 ? 1 : 0.7;
+  pxGlow(ctx, 0, -16, 6 * beat, glowCol, 1.4);
+  diamond(ctx, 0, -16, 3, glowCol);
+  diamond(ctx, 0, -16, 2, sk.core);
+  // gọng ôm ngọc
+  r(ctx, -3, -17, 1, 4, shaft.dark);
+  r(ctx, 2, -17, 1, 4, shaft.dark);
+}
+
+function drawOrb(
+  ctx: CanvasRenderingContext2D, hand: { x: number; y: number }, look: ChibiLook,
+  a: AnimState, sk: WeaponSkin,
+): void {
+  const col = sk.glowR > 0 ? sk.edge : look.aura;
+  const y = hand.y - 3 + (Math.sin(a.t * 2 + a.seed) > 0 ? 0 : -1);
+  pxGlow(ctx, hand.x, y, 7, col, 1.6);
+  roundBox(ctx, hand.x - 3, y - 3, 6, 6, ramp(col));
+  r(ctx, hand.x - 2, y - 2, 2, 2, lighten(col, 0.55));
+  for (let i = 0; i < 3; i++) {
+    const ang = a.t * 1.6 + (i * TAU) / 3;
+    r(ctx, hand.x + Math.round(Math.cos(ang) * 6), y + Math.round(Math.sin(ang) * 3), 1, 1, sk.core);
+  }
+}
+
+function drawBow(
+  ctx: CanvasRenderingContext2D, hand: { x: number; y: number }, look: ChibiLook,
+  a: AnimState, sk: WeaponSkin,
+): void {
+  const wood = ramp('#8a6236');
+  const draw = a.action === 'attack' ? Math.sin(clamp(a.actionT, 0, 1) * Math.PI) : 0;
+  ctx.save();
+  ctx.translate(hand.x, hand.y - 4);
+  // cánh cung: năm khối bậc thang
+  for (let i = 0; i < 5; i++) {
+    const d = Math.abs(i - 2);
+    box(ctx, d === 2 ? 0 : d === 1 ? 1 : 2, -8 + i * 4, 2, 4, wood);
+  }
+  // dây cung kéo về sau khi bắn
+  ctx.strokeStyle = '#e6dcc4';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(0, -9);
+  ctx.lineTo(-1 - draw * 4, 0);
+  ctx.lineTo(0, 9);
+  ctx.stroke();
+  if (draw > 0.15) {
+    r(ctx, -1 - draw * 4, -0.5, 9, 1, sk.core);
+    pxGlow(ctx, 2, 0, 4 * draw, look.aura, 1.4);
+  }
+  ctx.restore();
+}
+
+function drawShield(
+  ctx: CanvasRenderingContext2D, at: { x: number; y: number }, look: ChibiLook,
+): void {
+  const p = ramp(lighten(look.outfit2, 0.1));
+  ctx.save();
+  ctx.translate(at.x, at.y - 4);
+  box(ctx, -4, -6, 8, 10, p);
+  r(ctx, -3, 4, 6, 2, p.dark);
+  r(ctx, -1, -5, 2, 8, look.aura);
+  r(ctx, -3, -1, 6, 2, look.aura);
+  ctx.restore();
 }
 
 /**
- * Quầng sáng, ấn văn và hạt nguyên tố phủ lên lưỡi.
- * Vẽ TRƯỚC thân lưỡi (nên gọi ở đầu mỗi nhánh vũ khí) để phần kim loại luôn
- * nằm trên và giữ được nét, còn ánh sáng thì loang ra sau.
+ * Quầng, ấn văn và hạt nguyên tố phủ lên lưỡi.
+ * Vẽ TRƯỚC thân lưỡi để phần kim loại luôn nằm trên và giữ được nét sắc.
  */
 function bladeAura(
-  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, halfWidth: number,
+  ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState, len: number, w: number,
   element = 'none',
 ): void {
   if (sk.glowR <= 0) return;
-  const edge = sk.edge;
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  // Hai lớp quầng lồng nhau: lớp ngoài rộng và mờ, lớp trong bó sát lưỡi.
-  // Bề ngang cố ý tăng chậm hơn nhiều so với `glowR` — để quầng nở tự do thì
-  // ở bậc cao nó thành một đĩa sáng lơ lửng và mất hẳn hình lưỡi kiếm; cái
-  // phải lớn lên theo bậc là ĐỘ SÁNG, không phải bán kính.
-  ctx.globalAlpha = 0.13 + 0.05 * Math.sin(a.t * 4 + a.seed);
-  ctx.fillStyle = edge;
-  ctx.beginPath();
-  ctx.ellipse(0, -len * 0.5, halfWidth + 3 + sk.glowR * 0.34, len * 0.68, 0, 0, TAU);
-  ctx.fill();
-  ctx.globalAlpha = 0.16 + 0.05 * Math.sin(a.t * 4 + a.seed) + sk.glowR * 0.004;
+  // Quầng: hai chữ nhật lồng nhau bám sát lưỡi. Cái phải lớn lên theo bậc là
+  // ĐỘ SÁNG chứ không phải bề ngang — nở tự do thì mất hẳn hình lưỡi kiếm.
+  const pulse = Math.sin(a.t * 4 + a.seed) > 0 ? 1 : 0.75;
+  ctx.globalAlpha = a0 * 0.16 * pulse;
+  ctx.fillStyle = sk.edge;
+  ctx.fillRect(-w / 2 - 2 - sk.glowR * 0.08, -len - 2, w + 4 + sk.glowR * 0.16, len + 4);
+  ctx.globalAlpha = a0 * (0.16 + sk.glowR * 0.008) * pulse;
   ctx.fillStyle = sk.core;
-  ctx.beginPath();
-  ctx.ellipse(0, -len * 0.5, halfWidth + 1 + sk.glowR * 0.15, len * 0.58, 0, 0, TAU);
-  ctx.fill();
+  ctx.fillRect(-w / 2 - 1, -len - 1, w + 2, len + 2);
   ctx.restore();
+  ctx.globalAlpha = a0;
 
   if (sk.runes) {
     ctx.save();
-    ctx.globalAlpha = 0.55 + 0.25 * Math.sin(a.t * 5 + a.seed * 2);
-    ctx.strokeStyle = sk.core;
-    ctx.lineWidth = 1;
-    for (let i = 1; i <= 3; i++) {
-      const y = -len * (i / 4);
-      ctx.beginPath();
-      ctx.moveTo(-halfWidth * 0.45, y);
-      ctx.lineTo(halfWidth * 0.45, y - 2);
-      ctx.stroke();
-    }
+    ctx.globalAlpha = a0 * (0.5 + 0.3 * (Math.sin(a.t * 5 + a.seed * 2) > 0 ? 1 : 0));
+    ctx.fillStyle = sk.core;
+    for (let i = 1; i <= 3; i++) ctx.fillRect(-1, -len * (i / 4), 2, 1);
     ctx.restore();
   }
 
-  // Dải năng lượng chạy dọc lưỡi: một vệt sáng trượt từ chuôi ra mũi rồi lặp.
-  // Đây là chi tiết khiến vũ khí bậc cao "sống" ngay cả lúc đứng yên.
+  // Dải năng lượng trượt từ chuôi ra mũi rồi lặp — chi tiết khiến vũ khí bậc
+  // cao "sống" cả khi đứng yên.
   if (sk.ribbon) {
+    const ph = (a.t * 0.7 + a.seed * 0.3) % 1;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const ph = (a.t * 0.7 + a.seed * 0.3) % 1;
-    const y = -len * ph;
-    const h = len * 0.22;
-    const g = ctx.createLinearGradient(0, y + h, 0, y - h);
-    g.addColorStop(0, alpha(sk.core, 0));
-    g.addColorStop(0.5, alpha(sk.core, 0.75));
-    g.addColorStop(1, alpha(sk.core, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(-halfWidth * 0.7, y - h, halfWidth * 1.4, h * 2);
+    ctx.globalAlpha = a0 * 0.7;
+    ctx.fillStyle = sk.core;
+    ctx.fillRect(-w / 2, -len * ph - 1, w, 2);
     ctx.restore();
   }
 
@@ -475,1243 +873,332 @@ function bladeAura(
     const n = sk.fracture ? 6 : 3;
     for (let i = 0; i < n; i++) {
       const ph = (a.t * 0.9 + i / n) % 1;
-      ctx.globalAlpha = 0.6 * (1 - ph);
+      ctx.globalAlpha = a0 * 0.7 * (1 - ph);
       ctx.fillStyle = sk.core;
-      ctx.beginPath();
-      ctx.arc(Math.sin(i * 2.3 + a.t) * halfWidth, -len * ph, 1.6, 0, TAU);
-      ctx.fill();
+      ctx.fillRect(Math.round(Math.sin(i * 2.3 + a.t) * (w / 2 + 1)), -len * ph, 1, 1);
     }
     ctx.restore();
   }
 
-  // Vành ấn quay quanh chuôi — chỉ bậc rất cao mới có, nên nó là dấu hiệu
-  // đọc được từ xa rằng người này đang cầm hàng thật.
+  // Vành ấn quanh chuôi — chỉ bậc rất cao mới có, đọc được từ xa.
   if (sk.halo) {
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.4 + 0.14 * Math.sin(a.t * 3);
-    ctx.strokeStyle = sk.core;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(0, -len * 0.12, halfWidth + 7, (halfWidth + 7) * 0.34, a.t * 1.4, 0, TAU);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(0, -len * 0.12, halfWidth + 11, (halfWidth + 11) * 0.26, -a.t * 1.1, 0, TAU);
-    ctx.stroke();
+    ctx.globalAlpha = a0 * 0.55;
+    pxRing(ctx, 0, -2, 5, 0.4, sk.core, 12);
+    pxRing(ctx, 0, -2, 7, 0.3, sk.edge, 14);
     ctx.restore();
   }
 
-  // Lõi nứt: hai đường gãy khúc chạy dọc lưỡi, đổi màu liên tục.
+  // Lõi nứt: đường gãy khúc chạy dọc lưỡi.
   if (sk.fracture) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.75;
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = 1.4;
-    for (const sd of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(0, -len * 0.08);
-      for (let i = 1; i <= 4; i++) {
-        const k = i / 4;
-        ctx.lineTo(sd * Math.sin(k * 7 + a.t * 3) * halfWidth * 0.4, -len * (0.08 + k * 0.84));
-      }
-      ctx.stroke();
+    ctx.globalAlpha = a0 * 0.8;
+    ctx.fillStyle = sk.edge;
+    for (let i = 0; i < 6; i++) {
+      const k = i / 6;
+      ctx.fillRect(Math.round(Math.sin(k * 7 + a.t * 3) * (w / 2)), -len * (0.08 + k * 0.84), 1, 1);
     }
     ctx.restore();
   }
 
-  drawBladeElement(ctx, sk, a, len, halfWidth, element);
-  ctx.globalAlpha = 1;
+  drawBladeElement(ctx, sk, a, len, w, element);
+  ctx.globalAlpha = a0;
 }
 
 /**
- * Hạt nguyên tố của skin vũ khí.
- * Bốn kiểu chuyển động khác hẳn nhau — tro bay LÊN, băng rơi XUỐNG, sét nháy
- * tại chỗ, hỗn mang xoáy quanh — nên phân biệt được bốn bộ skin chỉ bằng
- * chuyển động, không cần đọc màu.
+ * Hạt nguyên tố của skin vũ khí. Bốn kiểu chuyển động khác hẳn nhau — tro bay
+ * LÊN, băng rơi XUỐNG, sét nháy tại chỗ, hỗn mang xoáy quanh — nên phân biệt
+ * được bốn bộ chỉ bằng chuyển động, không cần đọc màu.
  */
 function drawBladeElement(
   ctx: CanvasRenderingContext2D, sk: WeaponSkin, a: AnimState,
-  len: number, halfWidth: number, element: string,
+  len: number, w: number, element: string,
 ): void {
   if (element === 'none') return;
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   if (element === 'ember') {
     for (let i = 0; i < 5; i++) {
       const ph = (a.t * 0.85 + i * 0.2 + a.seed * 0.1) % 1;
-      ctx.globalAlpha = 0.75 * (1 - ph);
+      ctx.globalAlpha = a0 * 0.8 * (1 - ph);
       ctx.fillStyle = mix(sk.core, '#ff5a1e', ph);
-      const x = Math.sin(i * 2.7 + a.t * 2.2) * (halfWidth + 3);
-      ctx.beginPath();
-      ctx.arc(x, -len * (0.15 + ph * 0.95), 1.4 + (1 - ph) * 1.3, 0, TAU);
-      ctx.fill();
+      ctx.fillRect(Math.round(Math.sin(i * 2.7 + a.t * 2.2) * (w / 2 + 2)), -len * (0.15 + ph * 0.95), 1, 1);
     }
   } else if (element === 'frost') {
     for (let i = 0; i < 5; i++) {
       const ph = (a.t * 0.5 + i * 0.2) % 1;
-      ctx.globalAlpha = 0.7 * Math.sin(ph * Math.PI);
-      ctx.strokeStyle = sk.core;
-      ctx.lineWidth = 1;
-      const x = Math.cos(i * 1.9) * (halfWidth + 4);
+      ctx.globalAlpha = a0 * 0.75 * Math.sin(ph * Math.PI);
+      ctx.fillStyle = sk.core;
+      const x = Math.round(Math.cos(i * 1.9) * (w / 2 + 2));
       const y = -len * (0.95 - ph * 0.85);
-      const r = 2.4;
-      for (let k = 0; k < 3; k++) {
-        const ang = (k * Math.PI) / 3 + a.t * 0.6;
-        ctx.beginPath();
-        ctx.moveTo(x - Math.cos(ang) * r, y - Math.sin(ang) * r);
-        ctx.lineTo(x + Math.cos(ang) * r, y + Math.sin(ang) * r);
-        ctx.stroke();
-      }
+      ctx.fillRect(x, y, 1, 1);
+      ctx.fillRect(x - 1, y - 1, 1, 1);
+      ctx.fillRect(x + 1, y + 1, 1, 1);
     }
   } else if (element === 'storm') {
-    const flick = Math.sin(a.t * 17 + a.seed) > 0.35 ? 1 : 0.25;
-    ctx.globalAlpha = 0.8 * flick;
-    ctx.strokeStyle = sk.core;
-    ctx.lineWidth = 1.2;
+    ctx.globalAlpha = a0 * (Math.sin(a.t * 17 + a.seed) > 0.35 ? 0.9 : 0.25);
+    ctx.fillStyle = sk.core;
     for (const sd of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(sd * halfWidth * 0.5, -len * 0.1);
       for (let i = 1; i <= 5; i++) {
         const k = i / 5;
-        const jitter = Math.sin(i * 9.7 + Math.floor(a.t * 14)) * halfWidth * 0.9;
-        ctx.lineTo(sd * halfWidth * 0.5 + jitter, -len * (0.1 + k * 0.85));
+        const j = Math.round(Math.sin(i * 9.7 + Math.floor(a.t * 14)) * w);
+        ctx.fillRect(sd * (w / 2) + j, -len * (0.1 + k * 0.85), 1, 1);
       }
-      ctx.stroke();
     }
   } else {
-    // chaos: hạt xoáy quanh trục lưỡi theo hai chiều ngược nhau
     for (let i = 0; i < 7; i++) {
       const ph = (a.t * 0.6 + i / 7) % 1;
       const sd = i % 2 === 0 ? 1 : -1;
-      ctx.globalAlpha = 0.65 * Math.sin(ph * Math.PI);
+      ctx.globalAlpha = a0 * 0.7 * Math.sin(ph * Math.PI);
       ctx.fillStyle = i % 3 === 0 ? '#58f5ff' : sk.core;
       const ang = ph * TAU * sd + i;
-      ctx.beginPath();
-      ctx.arc(Math.cos(ang) * (halfWidth + 5), -len * ph, 1.5, 0, TAU);
-      ctx.fill();
+      ctx.fillRect(Math.round(Math.cos(ang) * (w / 2 + 3)), -len * ph, 1, 1);
     }
   }
   ctx.restore();
-  ctx.globalAlpha = 1;
-}
-
-export function drawHero(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
-  const p = solvePose(a);
-  const s = a.scale;
-  const grounded = a.action !== 'dead';
-  /** Bậc hiệu ứng trang phục Cửa Hàng — 0 nghĩa là không vẽ lớp nào thêm. */
-  const sfx = clamp(look.skinFx ?? 0, 0, 5);
-
-  ctx.save();
-  // ---- bóng tiếp đất: co lại khi nhân vật nhấc lên ----
-  const lift = clamp(-p.oy / 8, 0, 1);
-  ctx.globalAlpha = (0.42 - lift * 0.16) * p.fade;
-  ellipse(ctx, 0, 1 * s, 30 * s * (1 - lift * 0.18), 7.5 * s * (1 - lift * 0.3), 0, '#000000');
-  ctx.globalAlpha = 1;
-
-  // ---- trận đồ dưới chân (trang phục Cửa Hàng) ----
-  // Vẽ ngay trên bóng và dưới mọi thứ khác: nó phải nằm "trên mặt đất" chứ
-  // không lơ lửng quanh người, nếu không sẽ đè mất hình nhân vật.
-  if (sfx >= 1) drawGroundSigil(ctx, look, a, sfx, p.fade);
-
-  // ---- lưu ảnh khi ra đòn (trang phục bậc 3+) ----
-  // Đặt trước phần thân để bóng lưu ảnh luôn nằm sau nhân vật thật.
-  if (sfx >= 3 && (a.action === 'attack' || a.action === 'cast')) {
-    drawAfterimage(ctx, look, a, sfx);
-  }
-
-  // ---- hào quang nền ----
-  const pulse = 0.32 + 0.14 * Math.sin(a.t * 3.4 + a.seed);
-  const gAura = ctx.createRadialGradient(0, -46 * s, 4, 0, -46 * s, 56 * s);
-  gAura.addColorStop(0, alpha(look.aura, pulse * 0.5 * p.fade));
-  gAura.addColorStop(0.55, alpha(look.aura, pulse * 0.16 * p.fade));
-  gAura.addColorStop(1, alpha(look.aura, 0));
-  ctx.fillStyle = gAura;
-  ctx.beginPath(); ctx.arc(0, -46 * s, 56 * s, 0, TAU); ctx.fill();
-
-  // Trúng đòn: loé sáng PHÍA SAU nhân vật. Nếu phủ lên trên, khối màu sẽ
-  // che mất hình và người chơi không đọc được chuyện gì đang xảy ra.
-  if (a.hurt > 0) {
-    const gh = ctx.createRadialGradient(0, -52 * s, 4, 0, -52 * s, 48 * s);
-    gh.addColorStop(0, alpha('#ff8494', 0.62 * a.hurt));
-    gh.addColorStop(0.6, alpha('#ff8494', 0.2 * a.hurt));
-    gh.addColorStop(1, alpha('#ff8494', 0));
-    ctx.fillStyle = gh;
-    ctx.beginPath(); ctx.arc(0, -52 * s, 48 * s, 0, TAU); ctx.fill();
-  }
-
-  ctx.scale(s * a.facing, s);
-  ctx.globalAlpha = p.fade;
-
-  // gốc: lệch + nghiêng + squash
-  ctx.translate(p.ox, p.oy);
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-
-  const rim = alpha(look.aura, 0.55);
-  const skinD = darken(look.skin, 0.22);
-
-  // ---- lớp Tiến Hoá phía sau (cánh linh hồn) ----
-  const evo = look.evoTier ?? 0;
-  if (evo >= 4) drawEvoWings(ctx, look.aura, a, evo);
-
-  // ---- áo choàng (sau lưng) ----
-  if (look.cape) drawCape(ctx, look.cape, a, p);
-
-  // Dáng người suy ra từ vũ khí: pháp sư mặc áo choàng dài, thuẫn thủ vai
-  // to nặng nề, cung thủ đeo ống tên. Cùng một bộ xương nhưng bóng dáng
-  // khác hẳn nhau nên nhìn vào là đoán được vai trò.
-  const build: BuildKind = look.weapon === 'staff' || look.weapon === 'orb' ? 'robe'
-    : look.weapon === 'shield' ? 'heavy'
-      : look.weapon === 'bow' ? 'ranger' : 'light';
-
-  // ---- ống tên (sau lưng) ----
-  if (build === 'ranger') drawQuiver(ctx, look);
-
-  // ---- chân sau, tay sau ----
-  drawLeg(ctx, -1, p.legs[0], look.outfit2, rim);
-  const backHand = drawArm(ctx, -1, p.arms[0], look.outfit, look.skin, rim);
-  if (look.weapon === 'shield') drawShield(ctx, backHand, look, p);
-  if (look.weapon === 'daggers') drawDagger(ctx, backHand, p.wrist * 0.6, look.aura, 0.85);
-
-  // ---- chân trước ----
-  drawLeg(ctx, 1, p.legs[1], look.outfit2, rim);
-
-  // ---- áo choàng dài trùm chân ----
-  if (build === 'robe') drawRobe(ctx, look, a, p);
-
-  // ---- thân ----
-  drawTorso(ctx, look, p, rim, build);
-
-  // ---- đầu ----
-  ctx.save();
-  ctx.translate(0, NECK_Y);
-  ctx.rotate(p.spine * 0.5 + p.head);
-  ctx.translate(0, -NECK_Y);
-  seg(ctx, 0, NECK_Y + 3, 0, NECK_Y - 4, 9, skinD);
-  drawHead(ctx, look, a, p);
-  ctx.restore();
-
-  // ---- tay trước + vũ khí ----
-  const hand = drawArm(ctx, 1, p.arms[1], look.outfit, look.skin, rim);
-  drawWeapon(ctx, look, a, p, hand);
-
-  // ---- lớp Tiến Hoá phía trước (ấn ký bay quanh, vòng hào quang) ----
-  if (evo >= 2) drawEvoRunes(ctx, look.aura, a, evo);
-  if (evo >= 6) drawEvoHalo(ctx, look.aura, a, evo);
-
-  // ---- hạt của trang phục Cửa Hàng ----
-  if (sfx >= 1) drawSkinMotes(ctx, look, a, sfx);
-
-  // ---- lớp phủ băng / choáng ----
-  if (a.frozen > 0) {
-    ctx.fillStyle = 'rgba(150,215,255,0.28)';
-    ctx.beginPath(); ctx.ellipse(0, -52, 24, 56, 0, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(200,240,255,0.85)'; ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-  ctx.restore();
-  if (grounded && a.action === 'spawn') {
-    ctx.save();
-    ctx.globalAlpha = (1 - a.actionT) * 0.8;
-    const gb = ctx.createLinearGradient(0, -140 * s, 0, 0);
-    gb.addColorStop(0, alpha(look.aura, 0));
-    gb.addColorStop(1, alpha(look.aura, 0.7));
-    ctx.fillStyle = gb;
-    ctx.fillRect(-16 * s, -140 * s, 32 * s, 140 * s);
-    ctx.restore();
-  }
+  ctx.globalAlpha = a0;
 }
 
 /**
- * Trận đồ dưới chân — lớp hiệu ứng đầu tiên mà trang phục Cửa Hàng mở ra.
- *
- * Vẽ trong hệ toạ độ chưa lật mặt (trước `ctx.scale(s * facing, s)`) nên nó
- * không lật theo hướng nhìn — một vòng tròn quay ngược chiều thì lật hay
- * không lật đều đúng, nhưng giữ nguyên giúp nó bám mặt đất thay vì "nhảy"
- * mỗi lần nhân vật quay người.
+ * Vệt chém: một cung ô pixel quét trước mặt nhân vật.
+ * Cung được suy ra từ chính nhịp của MELEE_TRACK nên vệt luôn khớp với đường
+ * đi của lưỡi thay vì trôi lệch.
  */
+function drawSlashTrail(
+  ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, sk: WeaponSkin,
+): void {
+  const q = clamp(a.actionT, 0, 1);
+  if (q < 0.3 || q > 0.72) return;
+  const k = (q - 0.3) / 0.42;
+  const a0 = ctx.globalAlpha;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const len = WEAPON_LEN[look.weapon] || 12;
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    const ang = lerp(-2.3, 1.0, k) + t * 0.9 - 0.45;
+    const rad = len * (0.75 + t * 0.15);
+    ctx.globalAlpha = a0 * (1 - k) * 0.85 * (1 - Math.abs(t - 0.5));
+    ctx.fillStyle = i % 3 === 0 ? sk.core : sk.edge;
+    ctx.fillRect(
+      Math.round(6 + Math.sin(ang) * rad),
+      Math.round(BODY.shoulderY + 4 + Math.cos(ang) * rad),
+      2, 2,
+    );
+  }
+  ctx.restore();
+  ctx.globalAlpha = a0;
+}
+
+// ============================================================================
+// LỚP HIỆU ỨNG TRANG PHỤC / TIẾN HOÁ
+// ============================================================================
+
+/** Trận đồ dưới chân — lớp đầu tiên mà trang phục Cửa Hàng mở ra. */
 function drawGroundSigil(
   ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, fx: number, fade: number,
 ): void {
-  const s = a.scale;
   const rings = Math.min(4, fx);
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.translate(0, 1 * s);
-  ctx.scale(1, 0.34); // ép dẹt thành hình elip nằm trên mặt đất
-  for (let r = 0; r < rings; r++) {
-    const rad = (26 + r * 9) * s;
-    const spin = a.t * (r % 2 === 0 ? 0.55 : -0.4) + r;
-    ctx.globalAlpha = (0.3 - r * 0.06) * fade;
-    ctx.strokeStyle = look.aura;
-    ctx.lineWidth = 1.6 * s;
-    ctx.beginPath();
-    ctx.arc(0, 0, rad, 0, TAU);
-    ctx.stroke();
-    // vạch khắc chạy quanh vành — số vạch tăng theo bậc nên vòng ngoài dày hơn
-    const ticks = 6 + r * 4 + fx * 2;
-    ctx.globalAlpha = (0.42 - r * 0.08) * fade;
-    ctx.lineWidth = 2.2 * s;
-    for (let i = 0; i < ticks; i++) {
-      const ang = spin + (i * TAU) / ticks;
-      const c = Math.cos(ang), sn = Math.sin(ang);
-      ctx.beginPath();
-      ctx.moveTo(c * rad * 0.9, sn * rad * 0.9);
-      ctx.lineTo(c * rad * 1.06, sn * rad * 1.06);
-      ctx.stroke();
+  for (let i = 0; i < rings; i++) {
+    const rad = 9 + i * 3;
+    ctx.globalAlpha = a0 * (0.5 - i * 0.09) * fade;
+    pxRing(ctx, 0, -1, rad, 0.34, look.aura, 14 + i * 4);
+    // vạch khắc quay quanh vành
+    const ticks = 4 + i * 2;
+    const spin = a.t * (i % 2 === 0 ? 0.55 : -0.4) + i;
+    ctx.fillStyle = lighten(look.aura, 0.3);
+    for (let k = 0; k < ticks; k++) {
+      const ang = spin + (k * TAU) / ticks;
+      ctx.fillRect(
+        Math.round(Math.cos(ang) * (rad + 1)),
+        Math.round(-1 + Math.sin(ang) * (rad + 1) * 0.34),
+        1, 1,
+      );
     }
   }
-  // Bậc cao nhất thêm một vòng xung nhịp giãn ra rồi tắt — nhịp thở của trận đồ.
   if (fx >= 4) {
     const ph = (a.t * 0.55) % 1;
-    ctx.globalAlpha = 0.4 * (1 - ph) * fade;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2 * s;
-    ctx.beginPath();
-    ctx.arc(0, 0, (24 + ph * 44) * s, 0, TAU);
-    ctx.stroke();
+    ctx.globalAlpha = a0 * 0.5 * (1 - ph) * fade;
+    pxRing(ctx, 0, -1, 8 + ph * 14, 0.34, '#ffffff', 18);
   }
   ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
 }
 
-/**
- * Hạt xoay quanh thân. Bậc càng cao càng nhiều hạt và quỹ đạo càng cao,
- * nên nhìn từ xa cũng đoán được người kia đang mặc bộ bao nhiêu tiền.
- */
+/** Hạt xoay quanh thân — bậc càng cao càng nhiều hạt và quỹ đạo càng cao. */
 function drawSkinMotes(
   ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, fx: number,
 ): void {
   const n = 3 + fx * 2;
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < n; i++) {
     const ang = a.t * (0.8 + (i % 3) * 0.22) + (i * TAU) / n;
-    const rad = 20 + (i % 4) * 5;
-    const x = Math.cos(ang) * rad;
-    // hạt trôi lên chậm rồi lặp lại từ dưới chân
-    const rise = ((a.t * 0.35 + i / n) % 1);
-    const y = -8 - rise * (78 + fx * 8);
+    const rad = 8 + (i % 4) * 2;
+    const rise = (a.t * 0.35 + i / n) % 1;
     const depth = 0.4 + 0.6 * ((Math.sin(ang) + 1) / 2);
-    ctx.globalAlpha = 0.5 * depth * Math.sin(rise * Math.PI);
+    ctx.globalAlpha = a0 * 0.75 * depth * Math.sin(rise * Math.PI);
     ctx.fillStyle = i % 4 === 0 ? '#ffffff' : look.aura;
-    ctx.beginPath();
-    ctx.arc(x, y, (1.1 + depth * 1.5) * (0.8 + fx * 0.12), 0, TAU);
-    ctx.fill();
+    const sz = fx >= 4 && i % 3 === 0 ? 2 : 1;
+    ctx.fillRect(Math.round(Math.cos(ang) * rad), Math.round(-3 - rise * (28 + fx * 3)), sz, sz);
   }
   ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
 }
 
 /**
- * Lưu ảnh khi ra đòn — hai đến ba bóng của tư thế ở các thời điểm trước.
- *
- * Cố ý KHÔNG vẽ lại toàn bộ nhân vật cho từng bóng: mỗi bóng chỉ là bộ xương
- * tô bằng nét dày trong suốt. Rẻ hơn nhiều lần mà mắt vẫn đọc ra đúng chuyển
- * động, và vì lấy mẫu cùng một hàm tư thế nên bóng luôn khớp tuyệt đối với
- * thân thật thay vì trôi lệch.
+ * Lưu ảnh khi ra đòn — hai đến bốn bóng của tư thế ở các thời điểm trước.
+ * Cố ý chỉ vẽ khối thân + đầu + chân chứ không dựng lại toàn bộ nhân vật: rẻ
+ * hơn nhiều lần mà mắt vẫn đọc ra đúng chuyển động, và vì lấy mẫu cùng một hàm
+ * tư thế nên bóng luôn khớp tuyệt đối với thân thật.
  */
 function drawAfterimage(
   ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, fx: number,
 ): void {
-  const s = a.scale;
   const n = fx >= 5 ? 4 : fx >= 4 ? 3 : 2;
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.scale(s * a.facing, s);
-  ctx.lineCap = 'round';
   for (let i = 1; i <= n; i++) {
     const tt = a.actionT - i * 0.055;
     if (tt < 0) break;
     const pp = solvePose({ ...a, actionT: tt });
-    ctx.save();
-    ctx.globalAlpha = (0.3 - i * 0.07) * pp.fade;
-    ctx.strokeStyle = look.aura;
-    ctx.translate(pp.ox, pp.oy);
-    ctx.translate(0, HIP_Y);
-    ctx.rotate(pp.lean);
-    ctx.translate(0, -HIP_Y);
-    // thân
-    ctx.lineWidth = 15;
-    ctx.beginPath();
-    ctx.moveTo(0, HIP_Y);
-    ctx.lineTo(pp.spine * 6, SHO_Y);
-    ctx.stroke();
-    ctx.lineWidth = 9;
-    for (const side of [0, 1] as const) {
-      const sd = side === 0 ? -1 : 1;
-      const [h, k] = pp.legs[side];
-      const root = { x: HIP_X * sd * 0.85, y: HIP_Y };
-      const d0 = dir(h, THIGH);
-      const mid = { x: root.x + d0.x, y: root.y + d0.y };
-      const d1 = dir(h + k, SHIN);
-      ctx.beginPath();
-      ctx.moveTo(root.x, root.y);
-      ctx.lineTo(mid.x, mid.y);
-      ctx.lineTo(mid.x + d1.x, mid.y + d1.y);
-      ctx.stroke();
-      const [sh, el] = pp.arms[side];
-      const sho = { x: SHO_X * sd + pp.spine * 6, y: SHO_Y };
-      const a0 = dir(sh, UPPER);
-      const elb = { x: sho.x + a0.x, y: sho.y + a0.y };
-      const a1 = dir(sh + el, FORE);
-      ctx.beginPath();
-      ctx.moveTo(sho.x, sho.y);
-      ctx.lineTo(elb.x, elb.y);
-      ctx.lineTo(elb.x + a1.x, elb.y + a1.y);
-      ctx.stroke();
-    }
-    // đầu
-    ctx.beginPath();
-    ctx.arc(0, HEAD_Y, HEAD_R * 0.9, 0, TAU);
+    ctx.globalAlpha = a0 * (0.26 - i * 0.055) * pp.fade;
     ctx.fillStyle = look.aura;
-    ctx.fill();
-    ctx.restore();
+    ctx.fillRect(pp.ox + BODY.torsoX, pp.oy + BODY.torsoY, BODY.torsoW, BODY.torsoH);
+    ctx.fillRect(pp.ox + BODY.headX + 1, pp.oy + BODY.headY, BODY.headW - 2, BODY.headH);
+    ctx.fillRect(pp.ox - 4, pp.oy + BODY.legTop, 8, 12);
   }
   ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
 }
 
-/**
- * Cánh linh hồn — mở từ bậc Tiến Hoá 4.
- * Vẽ trước thân nên trông như mọc ra từ sau lưng; sải cánh và số lông rộng
- * dần theo bậc để mỗi lần tiến hoá đều nhìn thấy được sự khác biệt.
- */
+/** Cánh linh hồn — mở từ bậc Tiến Hoá 4, sải cánh rộng dần theo bậc. */
 function drawEvoWings(ctx: CanvasRenderingContext2D, aura: string, a: AnimState, tier: number): void {
-  const beat = Math.sin(a.t * 2.1 + a.seed) * 0.16;
-  const span = 26 + (tier - 4) * 7;
-  const feathers = 3 + (tier - 4);
+  const beat = Math.sin(a.t * 2.1 + a.seed) > 0 ? 0 : 1;
+  const span = 7 + (tier - 4) * 2;
+  const rows = 3 + (tier - 4);
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const sd of [-1, 1]) {
-    ctx.save();
-    ctx.translate(sd * 8, SHO_Y + 2);
-    ctx.rotate(sd * (0.5 + beat));
-    for (let i = 0; i < feathers; i++) {
-      const k = i / Math.max(1, feathers - 1);
-      const len = span * (1 - k * 0.34);
-      ctx.globalAlpha = 0.3 - k * 0.06;
-      ctx.strokeStyle = aura;
-      ctx.lineWidth = 5 - k * 1.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(sd * len * 0.6, -len * 0.5 + k * len * 0.7, sd * len, -len * 0.15 + k * len * 0.9);
-      ctx.stroke();
+    for (let i = 0; i < rows; i++) {
+      const k = i / Math.max(1, rows - 1);
+      ctx.globalAlpha = a0 * (0.42 - k * 0.08);
+      ctx.fillStyle = i % 2 === 0 ? aura : lighten(aura, 0.35);
+      const len = span * (1 - k * 0.3);
+      for (let j = 0; j < len; j++) {
+        ctx.fillRect(sd * (5 + j), BODY.shoulderY - 2 + i * 3 + Math.round(j * 0.5) - beat, 2, 2);
+      }
     }
-    ctx.restore();
   }
   ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
 }
 
-/** Ấn ký quay quanh thân — mở từ bậc 2, càng cao càng nhiều. */
+/** Ấn ký bay quanh — mở từ bậc Tiến Hoá 2. */
 function drawEvoRunes(ctx: CanvasRenderingContext2D, aura: string, a: AnimState, tier: number): void {
   const n = Math.min(6, tier);
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < n; i++) {
-    const ang = a.t * 1.1 + (i * TAU) / n;
-    const x = Math.cos(ang) * 24;
-    const y = -52 + Math.sin(ang * 1.3) * 13;
-    const depth = 0.45 + 0.55 * ((Math.sin(ang) + 1) / 2);
-    ctx.globalAlpha = 0.35 * depth;
-    ctx.fillStyle = aura;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(ang * 1.6);
-    ctx.fillRect(-2.2 * depth, -2.2 * depth, 4.4 * depth, 4.4 * depth);
-    ctx.restore();
+    const ang = a.t * 0.9 + (i * TAU) / n;
+    const x = Math.round(Math.cos(ang) * 12);
+    const y = Math.round(BODY.torsoY + 4 + Math.sin(ang * 1.3) * 8);
+    ctx.globalAlpha = a0 * (0.4 + 0.35 * Math.sin(ang));
+    ctx.fillStyle = i % 2 === 0 ? aura : '#ffffff';
+    ctx.fillRect(x, y, 2, 2);
+    ctx.fillRect(x - 1, y + 1, 1, 1);
   }
   ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
 }
 
-/** Vòng hào quang sau đầu — chỉ bậc cao nhất mới có. */
+/** Vòng hào quang sau đầu — bậc Tiến Hoá 6 trở lên. */
 function drawEvoHalo(ctx: CanvasRenderingContext2D, aura: string, a: AnimState, tier: number): void {
-  const r = 19 + (tier - 6) * 4;
+  const a0 = ctx.globalAlpha;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = 0.28 + 0.08 * Math.sin(a.t * 2.4);
-  ctx.strokeStyle = aura;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.arc(0, HEAD_Y - 2, r, 0, TAU);
-  ctx.stroke();
-  ctx.globalAlpha *= 0.5;
-  ctx.lineWidth = 7;
-  ctx.stroke();
+  ctx.globalAlpha = a0 * 0.6;
+  pxRing(ctx, 0, BODY.headY + 4, 10 + (tier - 6) * 2, 1, aura, 22);
+  ctx.globalAlpha = a0 * 0.35;
+  pxRing(ctx, 0, BODY.headY + 4, 12 + (tier - 6) * 2, 1, lighten(aura, 0.4), 26);
   ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
+  void a;
 }
 
-function drawLeg(
-  ctx: CanvasRenderingContext2D, side: number,
-  ang: [number, number], color: string, rim: string,
-): void {
-  const c = side < 0 ? darken(color, 0.24) : color;
-  const root = { x: HIP_X * side * 0.85, y: HIP_Y };
-  const { end } = chain(ctx, root, ang[0], THIGH, ang[1], SHIN, 11, 9, c, side > 0 ? rim : undefined);
-  // giày
-  ctx.save();
-  ctx.translate(end.x, end.y);
-  ctx.rotate(ang[0] + ang[1]);
-  const boot = darken(color, 0.45);
-  ctx.fillStyle = INK;
-  ctx.beginPath(); ctx.roundRect(-5.6, -2.4, 13.4, 7.4, 3); ctx.fill();
-  ctx.fillStyle = boot;
-  ctx.beginPath(); ctx.roundRect(-5, -2, 12.4, 6.6, 3); ctx.fill();
-  ctx.fillStyle = lighten(boot, 0.22);
-  ctx.beginPath(); ctx.roundRect(-4.4, -1.6, 11, 2, 1); ctx.fill();
-  ctx.restore();
-}
-
-function drawArm(
-  ctx: CanvasRenderingContext2D, side: number,
-  ang: [number, number], sleeve: string, skin: string, rim: string,
-): Joint {
-  const c = side < 0 ? darken(sleeve, 0.3) : sleeve;
-  const root = { x: SHO_X * side, y: SHO_Y };
-  const d0 = dir(ang[0], UPPER);
-  const el = { x: root.x + d0.x, y: root.y + d0.y };
-  const d1 = dir(ang[0] + ang[1], FORE);
-  const hand = { x: el.x + d1.x, y: el.y + d1.y };
-  seg(ctx, root.x, root.y, el.x, el.y, 9.5, c, side > 0 ? rim : undefined);
-  seg(ctx, el.x, el.y, hand.x, hand.y, 8, side < 0 ? darken(skin, 0.3) : skin);
-  // bao tay
-  ellipse(ctx, hand.x, hand.y, 4.4, 4.4, 0, side < 0 ? darken(sleeve, 0.42) : darken(sleeve, 0.2), INK, 1.8);
-  return hand;
-}
-
-type BuildKind = 'robe' | 'heavy' | 'ranger' | 'light';
-
-/** Ống tên đeo chéo lưng — dấu hiệu nhận biết cung thủ từ xa. */
-function drawQuiver(ctx: CanvasRenderingContext2D, look: ChibiLook): void {
-  ctx.save();
-  ctx.translate(-11, SHO_Y + 4);
-  ctx.rotate(-0.42);
-  const body = darken(look.outfit2, 0.2);
-  ctx.fillStyle = body;
-  ctx.beginPath(); ctx.roundRect(-5, -4, 10, 26, 3); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = lighten(body, 0.25);
-  ctx.beginPath(); ctx.roundRect(-5, 6, 10, 3, 1); ctx.fill();
-  // đuôi tên nhô ra
-  for (let i = -1; i <= 1; i++) {
-    ctx.strokeStyle = '#c9b596'; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.moveTo(i * 2.6, -3); ctx.lineTo(i * 2.6 - 1, -12); ctx.stroke();
-    ctx.fillStyle = look.aura;
-    ctx.beginPath();
-    ctx.moveTo(i * 2.6 - 1, -12); ctx.lineTo(i * 2.6 - 4, -9); ctx.lineTo(i * 2.6 + 1, -9);
-    ctx.closePath(); ctx.fill();
-  }
-  ctx.restore();
-}
-
-/** Áo choàng dài của pháp sư — bay theo bước chân, trùm gần hết chân. */
-function drawRobe(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, p: Pose): void {
-  const sway = Math.sin(a.t * 2.4 + a.seed) * 1.6 - a.vx * 0.02;
-  const hem = -6;
-  ctx.beginPath();
-  ctx.moveTo(-11, HIP_Y - 4);
-  ctx.quadraticCurveTo(-19 + sway, HIP_Y + 20, -16 + sway * 1.5, hem);
-  ctx.quadraticCurveTo(-6, hem + 5, 0, hem - 1);
-  ctx.quadraticCurveTo(7, hem + 5, 17 + sway, hem);
-  ctx.quadraticCurveTo(20 + sway * 0.6, HIP_Y + 20, 11, HIP_Y - 4);
-  ctx.closePath();
-  const g = ctx.createLinearGradient(0, HIP_Y - 4, 0, hem);
-  g.addColorStop(0, look.outfit);
-  g.addColorStop(1, darken(look.outfit, 0.5));
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.3; ctx.stroke();
-  // nẹp phát sáng dưới gấu áo
-  ctx.strokeStyle = alpha(look.aura, 0.55); ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(-15 + sway * 1.4, hem - 3);
-  ctx.quadraticCurveTo(0, hem + 2, 16 + sway * 0.9, hem - 3);
-  ctx.stroke();
-  void p;
-}
-
-function drawTorso(
-  ctx: CanvasRenderingContext2D, look: ChibiLook, p: Pose, rim: string, build: BuildKind = 'light',
-): void {
-  ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.spine);
-  ctx.translate(0, -HIP_Y);
-
-  const heavy = build === 'heavy';
-  const top = SHO_Y - 3, bot = HIP_Y + 3;
-  const wTop = heavy ? 16 : build === 'robe' ? 12 : 13.5;
-  const wBot = heavy ? 12 : 10;
-  ctx.beginPath();
-  ctx.moveTo(-wTop, top);
-  ctx.quadraticCurveTo(-wTop - 1.6, (top + bot) / 2, -wBot, bot);
-  ctx.quadraticCurveTo(0, bot + 4.5, wBot, bot);
-  ctx.quadraticCurveTo(wTop + 1.6, (top + bot) / 2, wTop, top);
-  ctx.quadraticCurveTo(0, top - 6, -wTop, top);
-  ctx.closePath();
-
-  const g = ctx.createLinearGradient(-wTop, 0, wTop, 0);
-  g.addColorStop(0, darken(look.outfit, 0.36));
-  g.addColorStop(0.42, look.outfit);
-  g.addColorStop(1, lighten(look.outfit, 0.2));
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-
-  // giáp ngực
-  ctx.beginPath();
-  ctx.moveTo(-wTop + 2, top + 4);
-  ctx.lineTo(0, top + 15);
-  ctx.lineTo(wTop - 2, top + 4);
-  ctx.strokeStyle = darken(look.outfit, 0.45);
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
-
-  // thắt lưng
-  ctx.fillStyle = darken(look.outfit2, 0.15);
-  ctx.beginPath(); ctx.roundRect(-wBot - 1.4, bot - 7, (wBot + 1.4) * 2, 7, 2); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-  ctx.fillStyle = mix(look.aura, '#ffd23c', 0.4);
-  ctx.beginPath(); ctx.roundRect(-3, bot - 6.2, 6, 5.4, 1.6); ctx.fill();
-
-  // đệm vai — thuẫn thủ mang giáp vai to và có gai
-  const pw = heavy ? 10.5 : 7.4;
-  const ph = heavy ? 8.5 : 6;
-  for (const sd of [-1, 1]) {
-    ctx.beginPath();
-    ctx.ellipse(sd * (SHO_X + (heavy ? 2.5 : 1)), SHO_Y - 1, pw, ph, sd * 0.3, 0, TAU);
-    ctx.fillStyle = sd < 0 ? darken(look.outfit2, 0.3) : look.outfit2;
-    ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    if (heavy) {
-      ctx.beginPath();
-      ctx.moveTo(sd * (SHO_X + 2), SHO_Y - 8);
-      ctx.lineTo(sd * (SHO_X + 5), SHO_Y - 17);
-      ctx.lineTo(sd * (SHO_X - 3), SHO_Y - 8);
-      ctx.closePath();
-      ctx.fillStyle = '#ded5c4'; ctx.fill(); ctx.stroke();
-    }
-    if (sd > 0) {
-      ctx.beginPath();
-      ctx.ellipse(sd * (SHO_X + (heavy ? 2.5 : 1)), SHO_Y - 3.4, pw * 0.7, 2.4, sd * 0.3, 0, TAU);
-      ctx.fillStyle = lighten(look.outfit2, 0.34);
-      ctx.fill();
-    }
-  }
-  // viền sáng lưng
-  ctx.strokeStyle = rim; ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(-wTop + 0.6, top + 2);
-  ctx.quadraticCurveTo(-wTop - 0.4, (top + bot) / 2, -wBot + 0.6, bot - 1);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawHead(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, p: Pose): void {
-  const cy = HEAD_Y;
-  // tóc lớp sau
-  drawHairBack(ctx, look, a);
-
-  // hộp sọ
-  const g = ctx.createRadialGradient(-4, cy - 4, 2, 0, cy, HEAD_R * 1.5);
-  g.addColorStop(0, lighten(look.skin, 0.24));
-  g.addColorStop(0.6, look.skin);
-  g.addColorStop(1, darken(look.skin, 0.3));
-  ctx.beginPath();
-  ctx.ellipse(0, cy, HEAD_R, HEAD_R * 1.06, 0, 0, TAU);
-  ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-
-  // tai
-  ellipse(ctx, HEAD_R - 1.5, cy + 2, 2.6, 3.4, 0, darken(look.skin, 0.12), INK, 1.6);
-
-  // mắt (chớp theo chu kỳ riêng của từng nhân vật)
-  const cyc = (a.t * 0.72 + a.seed * 0.61) % 1;
-  const blink = cyc > 0.965 ? 1 : cyc > 0.94 ? (cyc - 0.94) / 0.025 : 0;
-  const openY = 3.6 * (1 - blink);
-  const angry = a.action === 'attack' ? 1 : 0;
-  for (const ex of [3.4, 8.6]) {
-    if (openY > 0.6) {
-      ellipse(ctx, ex, cy - 0.6, 2.9, openY, 0, '#f6f3ee');
-      ellipse(ctx, ex + 0.7, cy - 0.3, 1.9, openY * 0.86, 0, look.eyes);
-      ellipse(ctx, ex + 0.9, cy - 0.1, 0.95, openY * 0.6, 0, '#120d18');
-      ellipse(ctx, ex + 1.5, cy - 1.6, 0.85, 0.85, 0, '#ffffff');
-    }
-    // mí / lông mày
-    ctx.strokeStyle = darken(look.hair, 0.25);
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.moveTo(ex - 2.6, cy - 4.4 - angry * 0.2);
-    ctx.lineTo(ex + 2.6, cy - 5.2 + angry * 1.6);
-    ctx.stroke();
-  }
-
-  // miệng
-  ctx.strokeStyle = darken(look.skin, 0.55);
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  const mouth = a.action === 'attack' ? clamp(Math.sin(p.wrist + 1) * 2.6, 0, 2.6) : 0;
-  if (mouth > 0.8) {
-    ctx.ellipse(6.4, cy + 6.6, 2.4, mouth, 0, 0, TAU);
-    ctx.fillStyle = '#6d2634'; ctx.fill();
-  } else {
-    ctx.arc(6.2, cy + 4.6, 2.6, 0.25, Math.PI - 0.55);
-  }
-  ctx.stroke();
-
-  // tóc lớp trước + phụ kiện
-  drawHairFront(ctx, look, a);
-  drawAccessory(ctx, look, a);
-}
-
-function hairSway(a: AnimState, k = 1): number {
-  return (Math.sin(a.t * 2.6 + a.seed) * 1.2 - a.vx * 0.012) * k;
-}
-
-function drawHairBack(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
-  const cy = HEAD_Y;
-  const sw = hairSway(a);
-  const dark = darken(look.hair, 0.34);
-  ctx.strokeStyle = INK; ctx.lineWidth = 2;
-  if (look.hairStyle === 'long') {
-    ctx.beginPath();
-    ctx.moveTo(-11, cy - 6);
-    ctx.quadraticCurveTo(-17 - sw, cy + 12, -12 - sw * 1.6, cy + 30);
-    ctx.lineTo(7 - sw, cy + 28);
-    ctx.quadraticCurveTo(13, cy + 6, 11, cy - 6);
-    ctx.closePath();
-    ctx.fillStyle = dark; ctx.fill(); ctx.stroke();
-  } else if (look.hairStyle === 'pony') {
-    ctx.beginPath();
-    ctx.moveTo(-9, cy - 8);
-    ctx.quadraticCurveTo(-22 - sw * 2, cy - 2, -17 - sw * 3, cy + 20);
-    ctx.quadraticCurveTo(-11 - sw, cy + 6, -6, cy);
-    ctx.closePath();
-    ctx.fillStyle = dark; ctx.fill(); ctx.stroke();
-  } else if (look.hairStyle === 'twin') {
-    for (const sd of [-1, 1]) {
-      ctx.beginPath();
-      ctx.ellipse(sd * 13, cy + 7 + sw * 0.4, 4.6, 11, sd * 0.24, 0, TAU);
-      ctx.fillStyle = dark; ctx.fill(); ctx.stroke();
-    }
-  } else if (look.hairStyle === 'wild') {
-    ctx.beginPath();
-    ctx.moveTo(-10, cy - 8);
-    for (let i = 0; i < 5; i++) {
-      ctx.lineTo(-16 - i * 1.6 - sw, cy - 6 + i * 5);
-      ctx.lineTo(-9 - i * 0.6, cy - 2 + i * 5);
-    }
-    ctx.lineTo(-4, cy + 8);
-    ctx.closePath();
-    ctx.fillStyle = dark; ctx.fill(); ctx.stroke();
-  }
-}
-
-function drawHairFront(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
-  const cy = HEAD_Y;
-  const sw = hairSway(a, 0.5);
-  if (look.hairStyle === 'none') return;
-  const g = ctx.createLinearGradient(0, cy - HEAD_R, 0, cy + 4);
-  g.addColorStop(0, lighten(look.hair, 0.28));
-  g.addColorStop(1, darken(look.hair, 0.12));
-  ctx.fillStyle = g;
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-
-  if (look.hairStyle === 'spiky' || look.hairStyle === 'wild') {
-    ctx.moveTo(-13, cy + 1);
-    const n = look.hairStyle === 'wild' ? 6 : 5;
-    for (let i = 0; i <= n; i++) {
-      const x = -13 + (26 / n) * i;
-      const up = (i % 2 === 0 ? 11 : 6.5) + Math.sin(i * 2.3 + a.seed) * 2;
-      ctx.lineTo(x + sw * 0.4, cy - 8 - up);
-      ctx.lineTo(x + 26 / n / 2, cy - 8);
-    }
-    ctx.lineTo(13, cy + 1);
-    ctx.quadraticCurveTo(0, cy - 15, -13, cy + 1);
-  } else if (look.hairStyle === 'mohawk') {
-    ctx.moveTo(-11, cy - 2);
-    ctx.quadraticCurveTo(-9, cy - 12, -4, cy - 13);
-    ctx.lineTo(-3, cy - 24 - sw);
-    ctx.lineTo(2, cy - 13);
-    ctx.lineTo(4, cy - 26 - sw);
-    ctx.lineTo(7, cy - 12);
-    ctx.quadraticCurveTo(11, cy - 10, 11, cy - 2);
-    ctx.quadraticCurveTo(0, cy - 9, -11, cy - 2);
-  } else if (look.hairStyle === 'hood') {
-    ctx.moveTo(-14.5, cy + 5);
-    ctx.quadraticCurveTo(-16, cy - 17, 0, cy - 16.5);
-    ctx.quadraticCurveTo(14, cy - 16, 12, cy + 6);
-    ctx.lineTo(8, cy + 3);
-    ctx.quadraticCurveTo(2, cy - 8, -10, cy - 4);
-    ctx.closePath();
-  } else if (look.hairStyle === 'bun') {
-    ctx.moveTo(-13, cy + 1);
-    ctx.quadraticCurveTo(-13, cy - 14, 0, cy - 14);
-    ctx.quadraticCurveTo(13, cy - 14, 13, cy + 1);
-    ctx.quadraticCurveTo(4, cy - 7, -13, cy + 1);
-  } else if (look.hairStyle === 'short') {
-    ctx.moveTo(-13, cy + 2);
-    ctx.quadraticCurveTo(-14, cy - 14, 0, cy - 14);
-    ctx.quadraticCurveTo(14, cy - 14, 13, cy + 2);
-    ctx.lineTo(9, cy - 1);
-    ctx.quadraticCurveTo(0, cy - 9, -9, cy - 3);
-  } else {
-    // long / pony / twin dùng chung mái trước
-    ctx.moveTo(-13.5, cy + 3);
-    ctx.quadraticCurveTo(-14, cy - 15, 0, cy - 15);
-    ctx.quadraticCurveTo(14, cy - 15, 13.5, cy + 3);
-    ctx.lineTo(10, cy - 1);
-    ctx.quadraticCurveTo(3, cy - 10, -4, cy - 5);
-    ctx.quadraticCurveTo(-8, cy - 2, -10, cy + 2);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  if (look.hairStyle === 'bun') {
-    ellipse(ctx, 1, cy - 18 + sw * 0.3, 6.6, 6, 0, look.hair, INK, 2);
-    ellipse(ctx, -1, cy - 20, 2.6, 2, 0, lighten(look.hair, 0.32));
-  }
-  // đốm sáng trên tóc
-  ctx.globalAlpha = 0.5;
-  ctx.fillStyle = lighten(look.hair, 0.55);
-  ctx.beginPath(); ctx.ellipse(-3, cy - 10, 5.4, 1.9, -0.24, 0, TAU); ctx.fill();
-  ctx.globalAlpha = 1;
-}
-
-function drawAccessory(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
-  const cy = HEAD_Y;
-  if (look.accessory === 'halo') {
-    const y = cy - 22 + Math.sin(a.t * 2.2 + a.seed) * 1.6;
-    glow(ctx, 0, y, 6, '#ffe98a', 0.9);
-    ctx.strokeStyle = '#ffe98a'; ctx.lineWidth = 2.6;
-    ctx.beginPath(); ctx.ellipse(0, y, 9.5, 3, 0, 0, TAU); ctx.stroke();
-  } else if (look.accessory === 'horns') {
-    for (const sd of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(sd * 7, cy - 10);
-      ctx.quadraticCurveTo(sd * 15, cy - 17, sd * 12.5, cy - 25);
-      ctx.quadraticCurveTo(sd * 10, cy - 17, sd * 3.5, cy - 12);
-      ctx.closePath();
-      ctx.fillStyle = sd > 0 ? '#e6ded0' : '#bdb5a8';
-      ctx.fill();
-      ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-    }
-  } else if (look.accessory === 'crown') {
-    ctx.beginPath();
-    ctx.moveTo(-9, cy - 11); ctx.lineTo(-9, cy - 18); ctx.lineTo(-4.5, cy - 14);
-    ctx.lineTo(0, cy - 21); ctx.lineTo(4.5, cy - 14); ctx.lineTo(9, cy - 18);
-    ctx.lineTo(9, cy - 11);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(-9, cy - 21, 9, cy - 11);
-    g.addColorStop(0, '#ffe98a'); g.addColorStop(0.5, '#ffd23c'); g.addColorStop(1, '#a8741e');
-    ctx.fillStyle = g; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-    ellipse(ctx, 0, cy - 13.5, 1.7, 1.7, 0, '#ff4fd8');
-  } else if (look.accessory === 'mask') {
-    ctx.fillStyle = 'rgba(16,12,24,0.94)';
-    ctx.beginPath(); ctx.roundRect(-2, cy + 2, 15, 8, 3); ctx.fill();
-    ctx.strokeStyle = alpha(look.aura, 0.6); ctx.lineWidth = 1.2; ctx.stroke();
-  } else if (look.accessory === 'ears') {
-    for (const sd of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(sd * 6, cy - 9);
-      ctx.lineTo(sd * 11.5, cy - 22);
-      ctx.lineTo(sd * 1.5, cy - 12);
-      ctx.closePath();
-      ctx.fillStyle = sd > 0 ? look.hair : darken(look.hair, 0.28);
-      ctx.fill();
-      ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(sd * 6, cy - 11); ctx.lineTo(sd * 9.5, cy - 19); ctx.lineTo(sd * 4, cy - 13);
-      ctx.closePath();
-      ctx.fillStyle = alpha('#ff9aa8', 0.6); ctx.fill();
-    }
-  } else if (look.accessory === 'headband') {
-    ctx.fillStyle = '#c83030';
-    ctx.beginPath(); ctx.roundRect(-13, cy - 6.5, 26, 4.4, 1.6); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
-    const sw = hairSway(a, 1.6);
-    ctx.beginPath();
-    ctx.moveTo(-12, cy - 5);
-    ctx.quadraticCurveTo(-20 - sw, cy + 2, -17 - sw * 1.6, cy + 12);
-    ctx.lineTo(-13, cy + 10);
-    ctx.quadraticCurveTo(-14, cy + 1, -9, cy - 4);
-    ctx.closePath();
-    ctx.fillStyle = '#a82424'; ctx.fill(); ctx.stroke();
-  }
-}
-
-function drawCape(ctx: CanvasRenderingContext2D, cape: string, a: AnimState, p: Pose): void {
-  const sw = Math.sin(a.t * 3.1 + a.seed) * 3 - a.vx * 0.035 - p.ox * 0.35;
-  const g = ctx.createLinearGradient(0, SHO_Y, 0, HIP_Y + 34);
-  g.addColorStop(0, lighten(cape, 0.16));
-  g.addColorStop(1, darken(cape, 0.4));
-  ctx.beginPath();
-  ctx.moveTo(-9, SHO_Y - 3);
-  ctx.quadraticCurveTo(-20 - sw, SHO_Y + 24, -15 - sw * 1.7, HIP_Y + 32);
-  ctx.quadraticCurveTo(-6 - sw * 0.8, HIP_Y + 22, -1 - sw * 0.4, HIP_Y + 34);
-  ctx.quadraticCurveTo(4, HIP_Y + 20, 8, HIP_Y + 26);
-  ctx.quadraticCurveTo(12, SHO_Y + 22, 9, SHO_Y - 3);
-  ctx.closePath();
-  ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
-  // nếp gấp
-  ctx.strokeStyle = darken(cape, 0.55); ctx.lineWidth = 1.4;
-  for (const k of [-0.45, 0.15]) {
-    ctx.beginPath();
-    ctx.moveTo(k * 12, SHO_Y + 2);
-    ctx.quadraticCurveTo(k * 18 - sw, HIP_Y + 6, k * 14 - sw, HIP_Y + 28);
-    ctx.stroke();
-  }
-}
-
-// ---------- vũ khí ----------
-function metalGrad(ctx: CanvasRenderingContext2D, len: number, tint: string): CanvasGradient {
-  const g = ctx.createLinearGradient(-3, 0, 3, 0);
-  g.addColorStop(0, '#5d6579');
-  g.addColorStop(0.35, '#d9dfeb');
-  g.addColorStop(0.55, '#f4f7ff');
-  g.addColorStop(0.75, mix('#aab2c4', tint, 0.25));
-  g.addColorStop(1, '#3d4353');
-  void len;
-  return g;
-}
-
-function drawWeapon(
-  ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState, p: Pose, hand: Joint,
-): void {
-  const w = look.weapon;
-  if (w === 'none' || w === 'shield') return;
-  // Khi đứng nghỉ, lưỡi kiếm/giáo chúc xuống sau lưng; vào đòn mới dựng lên.
-  // Hệ số `engaged` chuyển mượt hai chiều nên không bị giật khung.
-  let engaged = 0;
-  if (a.action === 'attack') {
-    engaged = clamp(a.actionT / 0.18, 0, 1) * clamp((1 - a.actionT) / 0.28, 0, 1);
-  } else if (a.action === 'cast' || a.action === 'dead') {
-    engaged = 1;
-  }
-  const restAng = WEAPON_REST[w] * (1 - engaged);
-  const ang = p.arms[1][0] + p.arms[1][1] + p.wrist + restAng;
-
-  // vệt chém: lấy mẫu tư thế ở các thời điểm trước đó
-  if (WEAPON_TRAIL.has(w) && a.action === 'attack' && a.actionT > 0.3 && a.actionT < 0.66) {
-    drawSlashTrail(ctx, look, a);
-  }
-  const sk = skinOf(look, a);
-  const el = elementOf(look);
-
-  ctx.save();
-  ctx.translate(hand.x, hand.y);
-  ctx.rotate(ang);
-  if (w === 'sword') {
-    bladeAura(ctx, sk, a, 44, 5, el);
-    ctx.fillStyle = '#3a2a24';
-    ctx.beginPath(); ctx.roundRect(-2.6, -2, 5.2, 11, 2); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.fillStyle = '#e8b642';
-    ctx.beginPath(); ctx.roundRect(-8, -5.5, 16, 4.4, 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-4.4, -5); ctx.lineTo(-3, -40); ctx.lineTo(0, -47); ctx.lineTo(3, -40);
-    ctx.lineTo(4.4, -5); ctx.closePath();
-    ctx.fillStyle = bladeGrad(ctx, sk, 4.4); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.7; ctx.stroke();
-    ctx.strokeStyle = alpha('#ffffff', 0.7); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(0.5, -8); ctx.lineTo(0.5, -40); ctx.stroke();
-  } else if (w === 'greatsword') {
-    // Đại đao: lưỡi bản rộng, chuôi dài hai tay.
-    bladeAura(ctx, sk, a, 58, 8, el);
-    ctx.fillStyle = '#2f241d';
-    ctx.beginPath(); ctx.roundRect(-3, -2, 6, 17, 2.4); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.fillStyle = darken(sk.edge, 0.3);
-    ctx.beginPath(); ctx.roundRect(-11, -7, 22, 5.4, 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-7.5, -6); ctx.lineTo(-6.5, -46); ctx.lineTo(-3, -60); ctx.lineTo(3.5, -58);
-    ctx.lineTo(7.5, -44); ctx.lineTo(7.5, -6); ctx.closePath();
-    ctx.fillStyle = bladeGrad(ctx, sk, 7.5); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-    ctx.strokeStyle = alpha(sk.core, 0.6); ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(0, -50); ctx.stroke();
-  } else if (w === 'scythe') {
-    // Lưỡi hái: cán dài, lưỡi cong vắt ngang đầu cán.
-    bladeAura(ctx, sk, a, 40, 5, el);
-    ctx.fillStyle = '#4a3428';
-    ctx.beginPath(); ctx.roundRect(-2.2, -50, 4.4, 64, 2); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, -50);
-    ctx.quadraticCurveTo(-26, -58, -34, -38);
-    ctx.quadraticCurveTo(-22, -48, -2, -44);
-    ctx.closePath();
-    ctx.fillStyle = bladeGrad(ctx, sk, 16); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.7; ctx.stroke();
-    ctx.strokeStyle = alpha(sk.core, 0.75); ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-2, -49); ctx.quadraticCurveTo(-24, -56, -32, -39);
-    ctx.stroke();
-    ellipse(ctx, 0, -47, 3.4, 3.4, 0, sk.core, INK, 1.4);
-  } else if (w === 'hammer') {
-    // Chuỳ: đầu khối vuông nặng, cán ngắn.
-    bladeAura(ctx, sk, a, 34, 10, el);
-    ctx.fillStyle = '#4a3428';
-    ctx.beginPath(); ctx.roundRect(-2.6, -32, 5.2, 46, 2.4); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-12, -34); ctx.lineTo(-14, -48); ctx.lineTo(14, -48);
-    ctx.lineTo(12, -34); ctx.closePath();
-    ctx.fillStyle = bladeGrad(ctx, sk, 13); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.9; ctx.stroke();
-    ctx.fillStyle = alpha(sk.core, 0.55);
-    ctx.beginPath(); ctx.roundRect(-9, -46, 18, 3.4, 1.4); ctx.fill();
-    for (const sd of [-1, 1]) {
-      ctx.fillStyle = darken(sk.edge, 0.2);
-      ctx.beginPath();
-      ctx.moveTo(sd * 13, -46); ctx.lineTo(sd * 19, -41); ctx.lineTo(sd * 12.5, -36);
-      ctx.closePath(); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
-    }
-  } else if (w === 'twinblade') {
-    // Song kiếm: hai lưỡi ngắn tréo nhau, lưỡi sau mờ hơn cho có chiều sâu.
-    bladeAura(ctx, sk, a, 30, 4, el);
-    for (const [sd, sc, al] of [[-1, 0.86, 0.7], [1, 1, 1]] as Array<[number, number, number]>) {
-      ctx.save();
-      ctx.globalAlpha = al;
-      ctx.translate(sd * 4.5, 1);
-      ctx.rotate(sd * 0.3);
-      ctx.scale(sc, sc);
-      ctx.fillStyle = '#2f2620';
-      ctx.beginPath(); ctx.roundRect(-2.4, -1, 4.8, 10, 2); ctx.fill();
-      ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.fillStyle = darken(sk.edge, 0.25);
-      ctx.beginPath(); ctx.roundRect(-6, -4, 12, 3.4, 1.6); ctx.fill(); ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(-3.4, -3.6); ctx.lineTo(-2, -26); ctx.lineTo(0, -32); ctx.lineTo(2, -26);
-      ctx.lineTo(3.4, -3.6); ctx.closePath();
-      ctx.fillStyle = bladeGrad(ctx, sk, 3.4); ctx.fill();
-      ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.restore();
-    }
-    ctx.globalAlpha = 1;
-  } else if (w === 'spear') {
-    bladeAura(ctx, sk, a, 60, 5, el);
-    ctx.fillStyle = '#6d4a2c';
-    ctx.beginPath(); ctx.roundRect(-1.8, -46, 3.6, 60, 1.8); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-4.4, -44); ctx.lineTo(0, -60); ctx.lineTo(4.4, -44);
-    ctx.quadraticCurveTo(0, -40, -4.4, -44);
-    ctx.closePath();
-    ctx.fillStyle = bladeGrad(ctx, sk, 4.4); ctx.fill(); ctx.stroke();
-  } else if (w === 'daggers') {
-    drawDagger(ctx, { x: 0, y: 0 }, 0, look.aura, 1);
-  } else if (w === 'staff') {
-    ctx.fillStyle = '#6d4a2c';
-    ctx.beginPath(); ctx.roundRect(-2, -38, 4, 52, 2); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-    // vòng kim loại
-    ctx.fillStyle = '#c9a24a';
-    ctx.beginPath(); ctx.roundRect(-3, -32, 6, 3, 1); ctx.fill();
-    const orbGlow = 0.55 + p.charge * 0.45 + Math.sin(a.t * 5) * 0.08;
-    glow(ctx, 0, -44, 7 + p.charge * 2.2, look.aura, orbGlow);
-    ellipse(ctx, 0, -44, 6 + p.charge * 2.2, 6 + p.charge * 2.2, 0, look.aura, INK, 1.8);
-    ellipse(ctx, -2, -46, 2.2, 1.7, -0.4, alpha('#ffffff', 0.85));
-  } else if (w === 'bow') {
-    ctx.rotate(-0.35);
-    ctx.strokeStyle = '#7a5230'; ctx.lineWidth = 3.6; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(0, 0, 20, -1.25, 1.25); ctx.stroke();
-    ctx.strokeStyle = lighten('#7a5230', 0.3); ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.arc(0, 0, 21.4, -1.2, 1.2); ctx.stroke();
-    const pull = p.charge * 9;
-    ctx.strokeStyle = '#e8e0d0'; ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(20 * Math.cos(-1.25), 20 * Math.sin(-1.25));
-    ctx.lineTo(-pull, 0);
-    ctx.lineTo(20 * Math.cos(1.25), 20 * Math.sin(1.25));
-    ctx.stroke();
-    if (p.charge > 0.05) {
-      glow(ctx, 8, 0, 5, look.aura, p.charge);
-      ctx.strokeStyle = look.aura; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(-pull, 0); ctx.lineTo(16, 0); ctx.stroke();
-    }
-  } else if (w === 'orb') {
-    const r = 6.4 + p.charge * 2.6;
-    const y = -6 + Math.sin(a.t * 3.2 + a.seed) * 2;
-    glow(ctx, 0, y, r * 1.3, look.aura, 0.9 + p.charge * 0.6);
-    const g = ctx.createRadialGradient(-r * 0.3, y - r * 0.3, 1, 0, y, r);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.45, lighten(look.aura, 0.3));
-    g.addColorStop(1, darken(look.aura, 0.25));
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(0, y, r, 0, TAU); ctx.fill();
-    // vòng quỹ đạo
-    ctx.strokeStyle = alpha(look.aura, 0.6); ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(0, y, r + 4, (r + 4) * 0.35, a.t * 1.6, 0, TAU);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawDagger(
-  ctx: CanvasRenderingContext2D, at: Joint, rot: number, tint: string, sc: number,
-): void {
-  ctx.save();
-  ctx.translate(at.x, at.y);
-  ctx.rotate(rot);
-  ctx.scale(sc, sc);
-  ctx.fillStyle = '#2f2620';
-  ctx.beginPath(); ctx.roundRect(-2, -1, 4, 8, 1.6); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-3, -3); ctx.lineTo(-1.4, -21); ctx.lineTo(0, -24); ctx.lineTo(1.4, -21);
-  ctx.lineTo(3, -3); ctx.closePath();
-  const g = ctx.createLinearGradient(-3, 0, 3, 0);
-  g.addColorStop(0, '#596071'); g.addColorStop(0.5, '#eef2fa'); g.addColorStop(1, mix('#98a0b2', tint, 0.3));
-  ctx.fillStyle = g; ctx.fill(); ctx.stroke();
-  ctx.restore();
-}
-
-function drawShield(ctx: CanvasRenderingContext2D, at: Joint, look: ChibiLook, p: Pose): void {
-  ctx.save();
-  ctx.translate(at.x - 2, at.y + 1);
-  ctx.rotate(p.arms[0][0] * 0.4 - 0.1);
-  ctx.beginPath();
-  ctx.moveTo(-10, -12);
-  ctx.quadraticCurveTo(0, -15, 10, -12);
-  ctx.quadraticCurveTo(11, 4, 0, 14);
-  ctx.quadraticCurveTo(-11, 4, -10, -12);
-  ctx.closePath();
-  const g = ctx.createLinearGradient(-10, -12, 10, 14);
-  g.addColorStop(0, '#9aa2b4'); g.addColorStop(0.5, '#6c7385'); g.addColorStop(1, '#464c5c');
-  ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
-  ellipse(ctx, 0, -1, 4.2, 5, 0, look.aura, INK, 1.6);
-  ctx.restore();
-}
-
-/**
- * Vệt chém: lấy mẫu quỹ đạo mũi vũ khí ở 12 thời điểm trước đó rồi nối thành dải.
- *
- * Số mẫu tăng gấp đôi so với trước và bước lấy mẫu nhỏ lại, nên ở tốc độ ×4–×6
- * dải không còn gãy thành đa giác thấy rõ. Bậc vũ khí và skin quyết định số
- * LỚP chồng lên nhau: một lớp lõi trắng, một lớp màu rộng hơn, và ở bậc cao
- * thêm hai vòng cung mỏng lệch pha — chính ba thứ đó tạo cảm giác "nặng đòn"
- * mà không cần thêm hạt.
- */
-function drawSlashTrail(ctx: CanvasRenderingContext2D, look: ChibiLook, a: AnimState): void {
-  const len = WEAPON_LEN[look.weapon] || 34;
-  const sk = skinOf(look, a);
-  const tier = look.weaponTier ?? 0;
-  const fx = Math.max(look.weaponFx ?? 0, look.skinFx ?? 0);
-  const tint = tier > 0 || look.weaponSkin ? sk.core : look.aura;
-
-  /** Dải nối mũi vũ khí (bán kính `outer`) với một điểm gần tay (`innerK`). */
-  const band = (outer: number, innerK: number, samples: number, step: number): {
-    pts: Joint[]; inner: Joint[];
-  } => {
-    const pts: Joint[] = [];
-    const inner: Joint[] = [];
-    for (let i = 0; i < samples; i++) {
-      const tt = a.actionT - i * step;
-      if (tt < 0.28) break;
-      const pp = solvePose({ ...a, actionT: tt });
-      const h = handOf(pp);
-      const ang = pp.arms[1][0] + pp.arms[1][1] + pp.wrist;
-      const d = dir(ang + Math.PI, outer);
-      pts.push({ x: h.x + d.x, y: h.y + d.y });
-      const d2 = dir(ang + Math.PI, outer * innerK);
-      inner.push({ x: h.x + d2.x, y: h.y + d2.y });
-    }
-    return { pts, inner };
-  };
-
-  const fill = (pts: Joint[], inner: Joint[], c0: number, c1: number, color: string): void => {
-    if (pts.length < 3) return;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    for (let i = inner.length - 1; i >= 0; i--) ctx.lineTo(inner[i].x, inner[i].y);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(pts[0].x, pts[0].y, pts[pts.length - 1].x, pts[pts.length - 1].y);
-    g.addColorStop(0, alpha('#ffffff', c0));
-    g.addColorStop(0.35, alpha(lighten(color, 0.4), c1));
-    g.addColorStop(1, alpha(color, 0));
-    ctx.fillStyle = g;
-    ctx.fill();
-  };
-
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  // lớp ngoài: rộng, mờ, màu theo bậc — tạo khối
-  const wide = band(len * 1.12, 0.18, 12, 0.016);
-  fill(wide.pts, wide.inner, 0.3 + tier * 0.02, 0.22 + tier * 0.03, tint);
-  // lớp lõi: hẹp, trắng gắt — tạo nét
-  const core = band(len, 0.4, 12, 0.016);
-  fill(core.pts, core.inner, Math.min(1, 0.8 + tier * 0.02), Math.min(0.95, 0.45 + tier * 0.05), tint);
-
-  // Bậc/skin cao: thêm hai vòng cung mỏng lệch pha, chạy trước và sau lưỡi.
-  if (tier >= 5 || fx >= 3) {
-    ctx.strokeStyle = alpha(sk.core, 0.55);
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = 'round';
-    for (const off of [-0.045, 0.05]) {
-      const arc = band(len * (1 + off * 3), 0.9, 9, 0.02);
-      if (arc.pts.length < 3) continue;
-      ctx.beginPath();
-      ctx.moveTo(arc.pts[0].x, arc.pts[0].y);
-      for (let i = 1; i < arc.pts.length; i++) ctx.lineTo(arc.pts[i].x, arc.pts[i].y);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
-
-// ============ QUÁI VẬT ============
+// ============================================================================
+// QUÁI VẬT — nhìn nghiêng, luôn quay mặt sang TRÁI (về phía đội hình)
+// ============================================================================
 
 export interface MonsterStyle { tint: string; eye: string; boss: boolean }
+
+interface MPose { bob: number; lean: number; ox: number; squash: number; fade: number; arm: number }
+
+function solveMonsterPose(kind: string, a: AnimState): MPose {
+  const t = a.t + a.seed * 2.1;
+  const p: MPose = { bob: 0, lean: 0, ox: 0, squash: 1, fade: 1, arm: 0 };
+  const step = Math.sin(t * 2.4) > 0 ? 0 : -1;
+  p.bob = kind === 'bat' || kind === 'wraith' || kind === 'lich'
+    ? Math.round(Math.sin(t * 2.2) * 2)
+    : Math.abs(a.vx) > 4 ? step : Math.round(Math.sin(t * 1.4) * 0.5);
+
+  const q = clamp(a.actionT, 0, 1);
+  if (a.action === 'attack') {
+    const k = Math.sin(q * Math.PI);
+    p.ox = -6 * k;
+    p.lean = -0.2 * k;
+    p.arm = k;
+    p.squash = 1 + 0.07 * k;
+  } else if (a.action === 'hurt') {
+    const k = 1 - easeOutCubic(q);
+    p.ox = 4 * k;
+    p.lean = 0.2 * k;
+    p.squash = 1 - 0.08 * k;
+  } else if (a.action === 'dead') {
+    const k = easeOutCubic(q);
+    p.lean = 1.4 * k;
+    p.ox = 6 * k;
+    p.fade = 1 - k;
+    p.squash = 1 - 0.3 * k;
+  } else if (a.action === 'spawn') {
+    const k = easeOutCubic(q);
+    p.fade = Math.min(1, q * 2.5);
+    p.squash = lerp(1.35, 1, k);
+  }
+  return p;
+}
 
 export function drawMonster(
   ctx: CanvasRenderingContext2D, kind: string, st: MonsterStyle, a: AnimState,
 ): void {
-  const s = a.scale;
-  const t = a.t + a.seed;
   const p = solveMonsterPose(kind, a);
+  const s = a.scale;
 
   ctx.save();
-  // hào quang boss
-  if (st.boss) {
-    // Bán kính có trần: boss to gấp đôi quái thường, nếu để quầng sáng
-    // nhân theo tỉ lệ thì cả màn hình sẽ nhuộm đỏ và mất khả năng đọc.
-    const r = Math.min(70 * s, 132);
-    const g = ctx.createRadialGradient(0, -40 * s, 4, 0, -40 * s, r);
-    g.addColorStop(0, alpha('#ff3b52', 0.22 + 0.08 * Math.sin(t * 4)));
-    g.addColorStop(0.6, alpha('#ff3b52', 0.07));
-    g.addColorStop(1, alpha('#ff3b52', 0));
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(0, -40 * s, r, 0, TAU); ctx.fill();
-  }
-  // Loé sáng khi trúng đòn — vẽ sau lưng để không che mất hình quái.
-  if (a.hurt > 0) {
-    const gh = ctx.createRadialGradient(0, -48 * s, 4, 0, -48 * s, 52 * s);
-    gh.addColorStop(0, alpha('#ffb0b8', 0.66 * a.hurt));
-    gh.addColorStop(0.6, alpha('#ffb0b8', 0.22 * a.hurt));
-    gh.addColorStop(1, alpha('#ffb0b8', 0));
-    ctx.fillStyle = gh;
-    ctx.beginPath(); ctx.arc(0, -48 * s, 52 * s, 0, TAU); ctx.fill();
-  }
-  ctx.scale(-s, s); // quái luôn nhìn sang trái
+  // bóng
+  ctx.globalAlpha = 0.32 * p.fade;
+  ctx.fillStyle = '#1b1426';
+  const shW = (st.boss ? 34 : 22) * s;
+  ctx.fillRect(-shW / 2, -1.5 * s, shW, 4 * s);
+  ctx.globalAlpha = 1;
+
+  // Lật sang trái: quái luôn nhìn về phía đội hình, bất kể `facing`.
+  ctx.scale(ART * s * -1, ART * s);
   ctx.globalAlpha = p.fade;
-  ctx.translate(p.ox, p.oy);
+  ctx.translate(p.ox, p.bob);
+  ctx.rotate(p.lean * 0.4);
+  ctx.scale(1 / p.squash, p.squash);
+
+  if (st.boss) pxGlow(ctx, 0, -16, 20, st.eye, 1.1);
 
   switch (kind) {
     case 'slime': drawSlime(ctx, st, a, p); break;
@@ -1720,740 +1207,264 @@ export function drawMonster(
     case 'imp': drawImp(ctx, st, a, p); break;
     case 'wraith': drawWraith(ctx, st, a, p); break;
     case 'ogre': drawOgre(ctx, st, a, p); break;
-    case 'lich': drawLich(ctx, st, a, p); break;
-    case 'queen': drawQueen(ctx, st, a, p); break;
+    case 'knight': drawKnight(ctx, st, a, p); break;
     case 'demon': drawDemon(ctx, st, a, p); break;
-    default: drawKnight(ctx, st, a, p); break;
+    case 'queen': drawQueen(ctx, st, a, p); break;
+    case 'lich': drawLich(ctx, st, a, p); break;
+    default: drawSkeleton(ctx, st, a, p);
   }
 
+  if (a.hurt > 0) {
+    ctx.globalAlpha = a.hurt * 0.5;
+    ctx.fillStyle = '#ffd8d8';
+    ctx.fillRect(-12, -36, 24, 36);
+  }
   if (a.frozen > 0) {
-    ctx.fillStyle = 'rgba(150,215,255,0.26)';
-    ctx.beginPath(); ctx.ellipse(0, -44, 28, 52, 0, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(205,240,255,0.9)'; ctx.lineWidth = 2; ctx.stroke();
-    // tinh thể băng
-    ctx.fillStyle = 'rgba(220,245,255,0.75)';
-    for (let i = 0; i < 3; i++) {
-      const ax = -18 + i * 16, ay = -20 - i * 12;
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + 5, ay - 12); ctx.lineTo(ax + 10, ay); ctx.closePath(); ctx.fill();
-    }
+    ctx.globalAlpha = 0.34;
+    ctx.fillStyle = '#96d7ff';
+    ctx.fillRect(-11, -34, 22, 34);
   }
   ctx.restore();
 }
 
-interface MPose { ox: number; oy: number; lean: number; swing: number; fade: number; squash: number; walk: number }
-
-function solveMonsterPose(kind: string, a: AnimState): MPose {
-  const t = a.t + a.seed;
-  const flying = kind === 'bat' || kind === 'wraith' || kind === 'lich';
-  const p: MPose = {
-    ox: 0, oy: flying ? Math.sin(t * 2.4) * 4 : 0,
-    lean: 0, swing: 0, fade: 1, squash: 1,
-    walk: a.gait * TAU,
-  };
-  const q = clamp(a.actionT, 0, 1);
-  if (a.action === 'attack') {
-    // lấy đà chậm rồi bổ nhanh — tạo tín hiệu đọc được cho người chơi
-    if (q < 0.42) {
-      const k = easeBackIn(q / 0.42);
-      p.swing = -k;
-      p.ox = 7 * k;
-      p.lean = 0.16 * k;
-    } else if (q < 0.58) {
-      const k = easeOutQuint((q - 0.42) / 0.16);
-      p.swing = lerp(-1, 1, k);
-      p.ox = lerp(7, -13, k);
-      p.lean = lerp(0.16, -0.24, k);
-      p.squash = 1 + 0.07 * Math.sin(k * Math.PI);
-    } else {
-      const k = easeInOutCubic((q - 0.58) / 0.42);
-      p.swing = 1 - k;
-      p.ox = -13 * (1 - k);
-      p.lean = -0.24 * (1 - k);
-    }
-  } else if (a.action === 'hurt') {
-    const k = 1 - q;
-    p.ox = 10 * k;
-    p.lean = 0.2 * k;
-    p.squash = 1 - 0.07 * k;
-  } else if (a.action === 'dead') {
-    const k = easeInQuad(q);
-    p.lean = 1.5 * k;
-    p.ox = 12 * k;
-    p.fade = 1 - k;
-    p.squash = 1 - 0.2 * k;
-  } else if (a.action === 'spawn') {
-    p.fade = clamp(q * 2, 0, 1);
-    p.oy -= (1 - easeOutCubic(q)) * 30;
-  }
-  if (a.frozen > 0) { p.swing = 0; p.ox = 0; }
-  return p;
-}
-
-function bodyGrad(ctx: CanvasRenderingContext2D, tint: string, y0: number, y1: number): CanvasGradient {
-  const g = ctx.createLinearGradient(-16, y0, 16, y1);
-  g.addColorStop(0, lighten(tint, 0.22));
-  g.addColorStop(0.5, tint);
-  g.addColorStop(1, darken(tint, 0.38));
-  return g;
-}
-
-function monsterEyes(
-  ctx: CanvasRenderingContext2D, cx: number, cy: number, sep: number, r: number,
-  eye: string, glowing = true,
-): void {
-  for (const sd of [-1, 1]) {
-    if (glowing) glow(ctx, cx + sd * sep, cy, r, eye, 0.8);
-    ellipse(ctx, cx + sd * sep, cy, r, r * 1.18, 0, '#fdf6e6');
-    ellipse(ctx, cx + sd * sep - r * 0.24, cy + r * 0.1, r * 0.56, r * 0.72, 0, eye);
-    ellipse(ctx, cx + sd * sep - r * 0.3, cy + r * 0.15, r * 0.27, r * 0.4, 0, '#150f1c');
-  }
+/** Cặp mắt phát sáng — thứ đọc được đầu tiên ở mọi con quái. */
+function eyes(ctx: CanvasRenderingContext2D, st: MonsterStyle, y: number, gap = 3, w = 2): void {
+  pxGlow(ctx, 0, y, 5, st.eye, 0.9);
+  r(ctx, -gap - w + 1, y, w, 2, st.eye);
+  r(ctx, gap - 1, y, w, 2, st.eye);
+  r(ctx, -gap - w + 1, y, 1, 1, '#ffffff');
 }
 
 function drawSlime(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  // nhún nảy: dẹt khi chạm đất, kéo dài khi bật lên
-  const j = Math.sin(p.walk);
-  const sq = (1 + j * 0.16) * p.squash;
-  const w = 26 / sq, h = 26 * sq;
-  const y = -h + Math.max(0, j) * 6;
-  ctx.save();
-  ctx.translate(0, y + h);
-  ctx.rotate(p.lean);
-  ctx.beginPath();
-  ctx.moveTo(-w, 0);
-  ctx.bezierCurveTo(-w * 1.08, -h * 1.5, w * 1.08, -h * 1.5, w, 0);
-  ctx.quadraticCurveTo(0, h * 0.22, -w, 0);
-  ctx.closePath();
-  const g = ctx.createRadialGradient(-w * 0.35, -h * 0.85, 2, 0, -h * 0.4, w * 1.7);
-  g.addColorStop(0, lighten(st.tint, 0.45));
-  g.addColorStop(0.5, st.tint);
-  g.addColorStop(1, darken(st.tint, 0.35));
-  ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-  // điểm sáng bề mặt
-  ctx.globalAlpha = 0.55;
-  ellipse(ctx, -w * 0.4, -h * 0.95, w * 0.3, h * 0.16, -0.4, '#ffffff');
-  ctx.globalAlpha = 1;
-  // nhân bên trong
-  ctx.globalAlpha = 0.35;
-  ellipse(ctx, w * 0.12, -h * 0.35, w * 0.3, h * 0.22, 0.3, darken(st.tint, 0.5));
-  ctx.globalAlpha = 1;
-  monsterEyes(ctx, -2, -h * 0.85, 7, 4.2, st.eye);
-  ctx.strokeStyle = '#241224'; ctx.lineWidth = 2;
-  ctx.beginPath();
-  if (p.swing > 0.2) { ctx.ellipse(-2, -h * 0.44, 5, 4 + p.swing * 2, 0, 0, TAU); ctx.fillStyle = '#4e1626'; ctx.fill(); }
-  else ctx.arc(-2, -h * 0.5, 5.6, 0.34, Math.PI - 0.34);
-  ctx.stroke();
-  void t;
-  ctx.restore();
+  const c = ramp(st.tint);
+  const wob = Math.sin(a.t * 3 + a.seed) > 0 ? 1 : 0;
+  roundBox(ctx, -9, -13 - wob, 18, 13 + wob, c);
+  dither(ctx, -7, -12 - wob, 14, 5, c.lite, 0.35, 1);
+  r(ctx, -6, -11 - wob, 3, 2, lighten(st.tint, 0.55));
+  eyes(ctx, st, -8, 3);
+  r(ctx, -2, -4, 4, 1, c.dark);
+  void p;
 }
 
 function drawBat(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  const flap = Math.sin(t * 15) * 0.85 + p.swing * 0.5;
-  const cy = -58 + p.oy;
-  const dark = darken(st.tint, 0.42);
-  ctx.save();
-  ctx.rotate(p.lean);
+  const c = ramp(st.tint);
+  const flap = Math.sin(a.t * 9 + a.seed) > 0 ? 0 : 3;
   for (const sd of [-1, 1]) {
-    ctx.save();
-    ctx.translate(sd * 8, cy - 2);
-    ctx.rotate(sd * flap);
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(sd * 16, -14, sd * 30, -8);
-    ctx.quadraticCurveTo(sd * 22, -2, sd * 25, 5);
-    ctx.quadraticCurveTo(sd * 17, 1, sd * 18, 9);
-    ctx.quadraticCurveTo(sd * 10, 4, sd * 6, 8);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(0, -10, sd * 28, 8);
-    g.addColorStop(0, st.tint);
-    g.addColorStop(1, dark);
-    ctx.fillStyle = g; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    // gân cánh
-    ctx.strokeStyle = alpha(darken(st.tint, 0.6), 0.9); ctx.lineWidth = 1.2;
-    for (const k of [0.4, 0.72]) {
-      ctx.beginPath(); ctx.moveTo(sd * 3, 1); ctx.lineTo(sd * 28 * k, -8 + k * 14); ctx.stroke();
-    }
-    ctx.restore();
-  }
-  // thân
-  ellipse(ctx, 0, cy, 12, 13.5, 0, bodyGrad(ctx, st.tint, cy - 12, cy + 12), INK, 2.4);
-  // lông ngực
-  ctx.globalAlpha = 0.5;
-  ellipse(ctx, -1, cy + 4, 6.5, 6, 0, lighten(st.tint, 0.35));
-  ctx.globalAlpha = 1;
-  // tai
-  for (const sd of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(sd * 6, cy - 9);
-    ctx.lineTo(sd * 10, cy - 22);
-    ctx.lineTo(sd * 1, cy - 11);
-    ctx.closePath();
-    ctx.fillStyle = sd < 0 ? st.tint : dark;
-    ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-  }
-  monsterEyes(ctx, -1, cy - 2, 5, 3.4, st.eye);
-  // răng nanh
-  if (p.swing > 0.15) {
-    ctx.fillStyle = '#fff8e0';
-    for (const sd of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(sd * 3, cy + 5); ctx.lineTo(sd * 1.6, cy + 11); ctx.lineTo(sd * 0.2, cy + 5);
-      ctx.closePath(); ctx.fill();
+    for (let i = 0; i < 4; i++) {
+      box(ctx, sd * (5 + i * 3) - (sd < 0 ? 3 : 0), -18 - flap + i * 2, 3, 4 - Math.floor(i / 2), c);
     }
   }
-  ctx.restore();
+  roundBox(ctx, -5, -20, 10, 9, c);
+  box(ctx, -4, -24, 2, 4, c);
+  box(ctx, 2, -24, 2, 4, c);
+  eyes(ctx, st, -17, 2);
+  r(ctx, -1, -13, 2, 1, '#ffffff');
+  void p;
 }
 
 function drawSkeleton(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const bone = '#ddd6c4';
+  const bone = ramp(st.tint);
+  box(ctx, -4, -12, 3, 12, bone);
+  box(ctx, 1, -12, 3, 12, bone);
+  // lồng ngực có xương sườn
+  box(ctx, -5, -23, 10, 11, bone);
+  for (let i = 0; i < 3; i++) r(ctx, -4, -21 + i * 3, 8, 1, bone.dark);
+  // tay trước vung khi đánh
   ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-  const th = p.walk;
-  const amp = Math.abs(a.vx) > 4 ? 0.5 : 0.1;
-  // chân
-  for (const sd of [-1, 1]) {
-    const hip = amp * Math.sin(th + (sd > 0 ? Math.PI : 0));
-    chain(ctx, { x: sd * 4.6, y: HIP_Y }, hip, THIGH, 0.1 + Math.max(0, -hip) * 0.6, SHIN,
-      6.5, 5.5, sd < 0 ? darken(bone, 0.22) : bone);
-  }
-  // xương chậu + cột sống
-  seg(ctx, -5.5, HIP_Y, 5.5, HIP_Y, 6, darken(bone, 0.14));
-  seg(ctx, 0, HIP_Y - 1, 0, SHO_Y + 4, 5, bone);
-  // lồng ngực
-  ctx.strokeStyle = INK; ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-11, SHO_Y + 2);
-  ctx.quadraticCurveTo(-13, HIP_Y - 12, -6, HIP_Y - 6);
-  ctx.lineTo(6, HIP_Y - 6);
-  ctx.quadraticCurveTo(13, HIP_Y - 12, 11, SHO_Y + 2);
-  ctx.closePath();
-  ctx.fillStyle = bodyGrad(ctx, bone, SHO_Y, HIP_Y); ctx.fill(); ctx.stroke();
-  ctx.strokeStyle = darken(bone, 0.45); ctx.lineWidth = 1.8;
-  for (let i = 0; i < 3; i++) {
-    const y = SHO_Y + 8 + i * 7;
-    ctx.beginPath(); ctx.moveTo(-9 + i * 0.8, y); ctx.lineTo(9 - i * 0.8, y); ctx.stroke();
-  }
-  // tay trái đỡ
-  chain(ctx, { x: -SHO_X, y: SHO_Y }, 0.5 + Math.sin(th) * amp, UPPER, 0.4, FORE, 6, 5, darken(bone, 0.2));
-  // tay phải cầm kiếm
-  const swing = p.swing > 0 ? lerp(-2.1, 0.7, p.swing) : -0.35 + Math.sin(th + 1) * amp * 0.5;
-  const arm = chain(ctx, { x: SHO_X, y: SHO_Y }, swing, UPPER, 0.35, FORE, 6.5, 5.5, bone);
-  ctx.save();
-  ctx.translate(arm.end.x, arm.end.y);
-  ctx.rotate(swing + 0.35);
-  ctx.beginPath();
-  ctx.moveTo(-3, -2); ctx.lineTo(-2, -30); ctx.lineTo(0, -35); ctx.lineTo(2, -30); ctx.lineTo(3, -2);
-  ctx.closePath();
-  ctx.fillStyle = metalGrad(ctx, 32, st.eye); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.translate(-6, -22);
+  ctx.rotate(-p.arm * 1.5);
+  box(ctx, -1, 0, 2, 9, bone);
   ctx.restore();
-  // sọ
-  const cy = HEAD_Y + 2;
-  ellipse(ctx, 0, cy, 12.5, 12, 0, bodyGrad(ctx, '#eae3d2', cy - 12, cy + 12), INK, 2.4);
-  ctx.fillStyle = darken(bone, 0.1);
-  ctx.beginPath(); ctx.roundRect(-6, cy + 7, 12, 7, 2.5); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-  ctx.strokeStyle = darken(bone, 0.5); ctx.lineWidth = 1.1;
-  for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(i * 3.4, cy + 7); ctx.lineTo(i * 3.4, cy + 13); ctx.stroke(); }
-  // hốc mắt cháy lửa
-  for (const sd of [-1, 1]) {
-    ellipse(ctx, sd * 5, cy - 1.5, 3.6, 4.2, 0, '#140f18');
-    glow(ctx, sd * 5 - 0.5, cy - 1, 2.6, st.eye, 1);
-    ellipse(ctx, sd * 5 - 0.5, cy - 1, 1.8, 2.2, 0, st.eye);
-  }
-  ctx.restore();
+  box(ctx, 5, -22, 2, 9, bone);
+  roundBox(ctx, -5, -32, 10, 9, bone);
+  r(ctx, -4, -25, 8, 1, bone.dark);
+  r(ctx, -2, -25, 1, 2, bone.dark);
+  r(ctx, 1, -25, 1, 2, bone.dark);
+  eyes(ctx, st, -30, 3);
+  void a;
 }
 
 function drawImp(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  const dark = darken(st.tint, 0.4);
+  const c = ramp(st.tint);
+  box(ctx, -4, -9, 3, 9, c);
+  box(ctx, 1, -9, 3, 9, c);
+  box(ctx, -5, -19, 10, 10, c);
+  // đuôi ngoe nguẩy
+  const tw = Math.round(Math.sin(a.t * 4 + a.seed) * 2);
+  r(ctx, 5, -14, 3, 2, c.dark);
+  r(ctx, 8, -14 + tw, 2, 2, c.dark);
   ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-  const th = p.walk;
-  const amp = Math.abs(a.vx) > 4 ? 0.55 : 0.12;
-  // cánh
-  for (const sd of [-1, 1]) {
-    ctx.save();
-    ctx.translate(sd * 10, SHO_Y - 2);
-    ctx.rotate(sd * (0.5 + Math.sin(t * 11) * 0.28));
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(sd * 13, -13, sd * 24, -6);
-    ctx.quadraticCurveTo(sd * 16, -1, sd * 18, 7);
-    ctx.quadraticCurveTo(sd * 8, 2, 0, 5);
-    ctx.closePath();
-    ctx.fillStyle = dark; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-    ctx.restore();
-  }
-  for (const sd of [-1, 1]) {
-    const hip = amp * Math.sin(th + (sd > 0 ? Math.PI : 0));
-    chain(ctx, { x: sd * 4.5, y: HIP_Y }, hip, THIGH * 0.8, 0.2 + Math.max(0, -hip) * 0.5, SHIN * 0.8,
-      8, 6.5, sd < 0 ? dark : st.tint);
-  }
-  // đuôi
-  ctx.strokeStyle = dark; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-4, HIP_Y + 2);
-  ctx.quadraticCurveTo(-18, HIP_Y + 8 + Math.sin(t * 4) * 4, -22, HIP_Y - 8 + Math.sin(t * 4) * 6);
-  ctx.stroke();
-  // thân
-  ctx.beginPath();
-  ctx.moveTo(-12, SHO_Y);
-  ctx.quadraticCurveTo(-14, HIP_Y - 6, -8, HIP_Y + 2);
-  ctx.quadraticCurveTo(0, HIP_Y + 6, 8, HIP_Y + 2);
-  ctx.quadraticCurveTo(14, HIP_Y - 6, 12, SHO_Y);
-  ctx.quadraticCurveTo(0, SHO_Y - 6, -12, SHO_Y);
-  ctx.closePath();
-  ctx.fillStyle = bodyGrad(ctx, st.tint, SHO_Y, HIP_Y); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
-  // tay vuốt
-  for (const sd of [-1, 1]) {
-    const sw = sd > 0 && p.swing > 0 ? lerp(-1.9, 0.9, p.swing) : 0.4 + Math.sin(th + sd) * amp * 0.4;
-    const arm = chain(ctx, { x: sd * 9, y: SHO_Y + 2 }, sw, UPPER * 0.85, 0.4, FORE * 0.8,
-      7, 5.5, sd < 0 ? dark : st.tint);
-    ctx.strokeStyle = '#f2ead6'; ctx.lineWidth = 1.6;
-    for (let i = -1; i <= 1; i++) {
-      ctx.beginPath();
-      ctx.moveTo(arm.end.x, arm.end.y);
-      ctx.lineTo(arm.end.x + Math.sin(sw + 0.4 + i * 0.4) * 6, arm.end.y + Math.cos(sw + 0.4 + i * 0.4) * 6);
-      ctx.stroke();
-    }
-  }
-  // đầu
-  const cy = HEAD_Y + 4;
-  ellipse(ctx, 0, cy, 12, 11.5, 0, bodyGrad(ctx, st.tint, cy - 11, cy + 11), INK, 2.4);
-  for (const sd of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(sd * 6, cy - 8);
-    ctx.quadraticCurveTo(sd * 13, cy - 15, sd * 10, cy - 22);
-    ctx.quadraticCurveTo(sd * 8, cy - 14, sd * 2, cy - 10);
-    ctx.closePath();
-    ctx.fillStyle = '#e6ded0'; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-  }
-  monsterEyes(ctx, -1, cy - 1, 5, 3.6, st.eye);
-  ctx.strokeStyle = '#3a1018'; ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  if (p.swing > 0.2) { ctx.ellipse(-1, cy + 6, 4.4, 3 + p.swing * 2.6, 0, 0, TAU); ctx.fillStyle = '#4e1220'; ctx.fill(); }
-  else ctx.arc(-1, cy + 4, 4.6, 0.3, Math.PI - 0.3);
-  ctx.stroke();
+  ctx.translate(-6, -18);
+  ctx.rotate(-p.arm * 1.6);
+  box(ctx, -1, 0, 2, 7, c);
   ctx.restore();
+  box(ctx, 5, -18, 2, 7, c);
+  roundBox(ctx, -5, -28, 10, 9, c);
+  box(ctx, -5, -31, 2, 3, ramp('#e8dcc4'));
+  box(ctx, 3, -31, 2, 3, ramp('#e8dcc4'));
+  eyes(ctx, st, -26, 3);
+  r(ctx, -2, -21, 4, 1, '#ffffff');
 }
 
 function drawWraith(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  const cy = -62 + p.oy;
+  const c = ramp(st.tint);
+  const a0 = ctx.globalAlpha;
+  // đuôi khói tan dần: mỗi tầng dưới lại mờ và hẹp hơn
+  for (let i = 0; i < 5; i++) {
+    ctx.globalAlpha = a0 * (0.75 - i * 0.13);
+    const w = 12 - i * 2;
+    const off = Math.round(Math.sin(a.t * 2 + i * 0.7 + a.seed) * 2);
+    r(ctx, -w / 2 + off, -10 + i * 2, w, 2, i % 2 === 0 ? c.base : c.dark);
+  }
+  ctx.globalAlpha = a0;
+  box(ctx, -7, -24, 14, 14, c);
+  box(ctx, -8, -32, 16, 9, ramp(darken(st.tint, 0.35)));
+  r(ctx, -6, -26, 12, 2, alpha('#000000', 0.35));
+  eyes(ctx, st, -28, 3);
   ctx.save();
-  ctx.rotate(p.lean * 0.6);
-  // vạt áo bay
-  ctx.beginPath();
-  ctx.moveTo(-19, cy + 2);
-  const w1 = Math.sin(t * 2.6) * 5;
-  const w2 = Math.sin(t * 2.6 + 1.7) * 5;
-  ctx.quadraticCurveTo(-24 + w1, cy + 30, -13 + w1 * 1.4, cy + 54);
-  ctx.quadraticCurveTo(-6, cy + 38, -2 + w2 * 0.6, cy + 58);
-  ctx.quadraticCurveTo(4, cy + 38, 11 + w2, cy + 52);
-  ctx.quadraticCurveTo(22 + w2 * 0.5, cy + 28, 19, cy + 2);
-  ctx.quadraticCurveTo(0, cy - 24, -19, cy + 2);
-  ctx.closePath();
-  const g = ctx.createLinearGradient(0, cy - 22, 0, cy + 56);
-  g.addColorStop(0, lighten(st.tint, 0.2));
-  g.addColorStop(0.55, st.tint);
-  g.addColorStop(1, alpha(darken(st.tint, 0.6), 0.15));
-  ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = alpha(INK, 0.8); ctx.lineWidth = 2.2; ctx.stroke();
-  // mũ trùm tối
-  ctx.beginPath();
-  ctx.ellipse(0, cy - 6, 13, 15, 0, 0, TAU);
-  ctx.fillStyle = darken(st.tint, 0.62); ctx.fill();
-  // mắt phát sáng trong bóng tối
-  for (const sd of [-1, 1]) {
-    glow(ctx, sd * 5, cy - 7, 4, st.eye, 1.1);
-    ellipse(ctx, sd * 5, cy - 7, 2.6 + p.swing * 0.8, 4.4, sd * 0.2, st.eye);
-  }
-  // linh hồn bay quanh
-  ctx.globalAlpha = 0.4;
-  for (let i = 0; i < 3; i++) {
-    const ang = t * 1.4 + (i * TAU) / 3;
-    ellipse(ctx, Math.cos(ang) * 22, cy + 10 + Math.sin(ang * 1.6) * 12, 2.4, 2.4, 0, st.eye);
-  }
-  ctx.globalAlpha = 1;
+  ctx.translate(-8, -22);
+  ctx.rotate(-p.arm * 1.4);
+  box(ctx, -1, 0, 2, 8, c);
   ctx.restore();
 }
 
 function drawOgre(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const dark = darken(st.tint, 0.4);
+  const c = ramp(st.tint);
+  box(ctx, -7, -13, 6, 13, c);
+  box(ctx, 1, -13, 6, 13, c);
+  box(ctx, -10, -30, 20, 17, c);
+  dither(ctx, -7, -22, 14, 8, c.lite, 0.3, 2);
   ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-  const th = p.walk;
-  const amp = Math.abs(a.vx) > 4 ? 0.42 : 0.08;
-  for (const sd of [-1, 1]) {
-    const hip = amp * Math.sin(th + (sd > 0 ? Math.PI : 0));
-    chain(ctx, { x: sd * 9, y: HIP_Y + 4 }, hip, THIGH * 0.75, 0.16, SHIN * 0.75,
-      15, 12, sd < 0 ? dark : st.tint);
-  }
-  // thân bè
-  ctx.beginPath();
-  ctx.moveTo(-22, SHO_Y + 4);
-  ctx.quadraticCurveTo(-27, HIP_Y - 10, -16, HIP_Y + 6);
-  ctx.quadraticCurveTo(0, HIP_Y + 12, 16, HIP_Y + 6);
-  ctx.quadraticCurveTo(27, HIP_Y - 10, 22, SHO_Y + 4);
-  ctx.quadraticCurveTo(0, SHO_Y - 4, -22, SHO_Y + 4);
-  ctx.closePath();
-  ctx.fillStyle = bodyGrad(ctx, st.tint, SHO_Y, HIP_Y); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
-  // bụng
-  ctx.globalAlpha = 0.45;
-  ellipse(ctx, 2, HIP_Y - 10, 14, 12, 0, lighten(st.tint, 0.32));
-  ctx.globalAlpha = 1;
-  // dây đai
-  ctx.strokeStyle = dark; ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.moveTo(-20, SHO_Y + 12); ctx.lineTo(16, HIP_Y - 4); ctx.stroke();
-  // tay trái
-  chain(ctx, { x: -18, y: SHO_Y + 6 }, 0.45 + Math.sin(th) * amp, UPPER, 0.3, FORE, 12, 10, dark);
-  // tay phải + chuỳ
-  const sw = p.swing > 0 ? lerp(-2.0, 0.8, p.swing) : -0.25 + Math.sin(th + 1) * amp * 0.6;
-  const arm = chain(ctx, { x: 18, y: SHO_Y + 6 }, sw, UPPER, 0.25, FORE, 13, 11, st.tint);
-  ctx.save();
-  ctx.translate(arm.end.x, arm.end.y);
-  ctx.rotate(sw + 0.25);
-  ctx.fillStyle = '#6d4a2c';
-  ctx.beginPath(); ctx.roundRect(-3.4, -34, 6.8, 42, 3); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ellipse(ctx, 0, -40, 12, 14, 0, bodyGrad(ctx, '#7d6a52', -54, -26), INK, 2.4);
-  ctx.fillStyle = '#cfc6b2';
-  for (let i = 0; i < 5; i++) {
-    const ang = (i / 5) * TAU + 0.4;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(ang) * 9, -40 + Math.sin(ang) * 11);
-    ctx.lineTo(Math.cos(ang) * 16, -40 + Math.sin(ang) * 19);
-    ctx.lineTo(Math.cos(ang + 0.4) * 9, -40 + Math.sin(ang + 0.4) * 11);
-    ctx.closePath(); ctx.fill();
-  }
+  ctx.translate(-11, -28);
+  ctx.rotate(-p.arm * 1.3);
+  box(ctx, -2, 0, 5, 13, c);
   ctx.restore();
-  // đầu
-  const cy = HEAD_Y + 8;
-  ellipse(ctx, 0, cy, 15, 14, 0, bodyGrad(ctx, st.tint, cy - 14, cy + 14), INK, 2.6);
-  ctx.fillStyle = '#efe6d2';
-  for (const sd of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(sd * 5, cy + 8); ctx.lineTo(sd * 7.5, cy - 4); ctx.lineTo(sd * 10, cy + 8);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
-  }
-  monsterEyes(ctx, -1, cy - 3, 6, 3.8, st.eye);
-  ctx.strokeStyle = '#3a1018'; ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  if (p.swing > 0.2) { ctx.ellipse(-1, cy + 7, 6, 4 + p.swing * 3, 0, 0, TAU); ctx.fillStyle = '#4e1220'; ctx.fill(); }
-  else ctx.arc(-1, cy + 5, 6, 0.35, Math.PI - 0.35);
-  ctx.stroke();
-  ctx.restore();
+  box(ctx, 9, -28, 5, 13, c);
+  roundBox(ctx, -7, -40, 14, 11, c);
+  // răng nanh
+  r(ctx, -3, -31, 2, 3, '#f0e8d0');
+  r(ctx, 2, -31, 2, 3, '#f0e8d0');
+  eyes(ctx, st, -37, 3);
+  void a;
 }
 
 function drawKnight(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const dark = darken(st.tint, 0.42);
+  const c = ramp(st.tint);
+  const trim = ramp(mix(st.tint, st.eye, 0.35));
+  box(ctx, -5, -13, 4, 13, c);
+  box(ctx, 1, -13, 4, 13, c);
+  box(ctx, -8, -28, 16, 15, c);
+  r(ctx, -8, -22, 16, 2, trim.base);
+  box(ctx, -11, -28, 4, 6, trim);
+  box(ctx, 8, -28, 4, 6, trim);
+  // kiếm vung
   ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-  const th = p.walk;
-  const amp = Math.abs(a.vx) > 4 ? 0.45 : 0.08;
-  // áo choàng
-  ctx.beginPath();
-  ctx.moveTo(-13, SHO_Y);
-  ctx.quadraticCurveTo(-26 - Math.sin(a.t * 3) * 3, HIP_Y, -19, HIP_Y + 30);
-  ctx.lineTo(6, HIP_Y + 26);
-  ctx.quadraticCurveTo(14, HIP_Y - 6, 12, SHO_Y);
-  ctx.closePath();
-  ctx.fillStyle = darken('#7a1024', 0.15); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  for (const sd of [-1, 1]) {
-    const hip = amp * Math.sin(th + (sd > 0 ? Math.PI : 0));
-    chain(ctx, { x: sd * 6, y: HIP_Y }, hip, THIGH, 0.14, SHIN, 11, 9.5, sd < 0 ? dark : st.tint);
-  }
-  // giáp thân
-  ctx.beginPath();
-  ctx.moveTo(-16, SHO_Y - 2);
-  ctx.quadraticCurveTo(-19, HIP_Y - 10, -11, HIP_Y + 3);
-  ctx.quadraticCurveTo(0, HIP_Y + 8, 11, HIP_Y + 3);
-  ctx.quadraticCurveTo(19, HIP_Y - 10, 16, SHO_Y - 2);
-  ctx.quadraticCurveTo(0, SHO_Y - 8, -16, SHO_Y - 2);
-  ctx.closePath();
-  ctx.fillStyle = bodyGrad(ctx, st.tint, SHO_Y, HIP_Y); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-  ctx.strokeStyle = alpha(st.eye, 0.5); ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.moveTo(0, SHO_Y + 2); ctx.lineTo(0, HIP_Y); ctx.stroke();
-  // đệm vai
-  for (const sd of [-1, 1]) {
-    ellipse(ctx, sd * 17, SHO_Y + 1, 10, 8.5, sd * 0.3, sd < 0 ? dark : lighten(st.tint, 0.1), INK, 2.2);
-    ctx.fillStyle = '#e8e0d0';
-    ctx.beginPath();
-    ctx.moveTo(sd * 17, SHO_Y - 6); ctx.lineTo(sd * 22, SHO_Y - 17); ctx.lineTo(sd * 12, SHO_Y - 7);
-    ctx.closePath(); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-  }
-  chain(ctx, { x: -14, y: SHO_Y + 4 }, 0.4 + Math.sin(th) * amp, UPPER, 0.3, FORE, 9, 8, dark);
-  // đại kiếm
-  const sw = p.swing > 0 ? lerp(-2.4, 0.75, p.swing) : -0.45 + Math.sin(th + 1) * amp * 0.5;
-  const arm = chain(ctx, { x: 14, y: SHO_Y + 4 }, sw, UPPER, 0.3, FORE, 10, 8.5, st.tint);
-  ctx.save();
-  ctx.translate(arm.end.x, arm.end.y);
-  ctx.rotate(sw + 0.3);
-  ctx.fillStyle = '#33261f';
-  ctx.beginPath(); ctx.roundRect(-3, -2, 6, 13, 2.4); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-  ctx.fillStyle = dark;
-  ctx.beginPath(); ctx.roundRect(-11, -6, 22, 5, 2); ctx.fill(); ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-6, -5); ctx.lineTo(-4.4, -48); ctx.lineTo(0, -58); ctx.lineTo(4.4, -48); ctx.lineTo(6, -5);
-  ctx.closePath();
-  ctx.fillStyle = metalGrad(ctx, 54, st.eye); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.translate(-11, -26);
+  ctx.rotate(-p.arm * 1.7 - 0.3);
+  box(ctx, -1, 0, 2, 8, c);
+  box(ctx, -1.5, -14, 3, 15, ramp('#c8d0dc'));
+  r(ctx, 0, -13, 1, 13, '#f0f4fa');
   ctx.restore();
-  // mũ giáp
-  const cy = HEAD_Y + 2;
-  ellipse(ctx, 0, cy, 13, 13.5, 0, bodyGrad(ctx, st.tint, cy - 13, cy + 13), INK, 2.4);
-  ctx.fillStyle = '#100c16';
-  ctx.beginPath(); ctx.roundRect(-9, cy - 3, 18, 6, 2); ctx.fill();
-  for (const sd of [-1, 1]) {
-    glow(ctx, sd * 4.4, cy, 3, st.eye, 0.9);
-    ellipse(ctx, sd * 4.4, cy, 2.6, 1.9, 0, st.eye);
-  }
-  ctx.fillStyle = '#e8e0d0';
-  for (const sd of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(sd * 9, cy - 9);
-    ctx.quadraticCurveTo(sd * 20, cy - 18, sd * 16, cy - 30);
-    ctx.quadraticCurveTo(sd * 13, cy - 18, sd * 4, cy - 11);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-  }
-  ctx.restore();
+  // mũ trụ có khe nhìn
+  roundBox(ctx, -6, -38, 12, 10, c);
+  r(ctx, -5, -34, 10, 3, '#100c16');
+  eyes(ctx, st, -34, 3);
+  for (let i = 0; i < 4; i++) r(ctx, -1, -42 + i, 2, 1, st.eye);
+  void a;
 }
 
 function drawDemon(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  const dark = darken(st.tint, 0.45);
+  const c = ramp(st.tint);
+  const wing = ramp(darken(st.tint, 0.3));
+  const a0 = ctx.globalAlpha;
+  const flap = Math.sin(a.t * 2.6 + a.seed) > 0 ? 0 : 2;
+  ctx.globalAlpha = a0 * 0.92;
+  for (const sd of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      box(ctx, sd * (9 + i * 4) - (sd < 0 ? 4 : 0), -34 - flap + i * 4, 4, 8 - i, wing);
+    }
+  }
+  ctx.globalAlpha = a0;
+  box(ctx, -6, -14, 5, 14, c);
+  box(ctx, 1, -14, 5, 14, c);
+  box(ctx, -9, -32, 18, 18, c);
+  dither(ctx, -6, -28, 12, 10, c.dark, 0.3, 2);
   ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-  // cánh lớn
-  for (const sd of [-1, 1]) {
-    ctx.save();
-    ctx.translate(sd * 13, SHO_Y - 4);
-    ctx.rotate(sd * (0.35 + Math.sin(t * 3.4) * 0.16));
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(sd * 26, -32, sd * 52, -18);
-    ctx.quadraticCurveTo(sd * 38, -8, sd * 44, 8);
-    ctx.quadraticCurveTo(sd * 30, -2, sd * 32, 18);
-    ctx.quadraticCurveTo(sd * 18, 4, sd * 16, 22);
-    ctx.quadraticCurveTo(sd * 8, 6, 0, 8);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(0, -24, sd * 48, 16);
-    g.addColorStop(0, mix(st.tint, '#2a0a14', 0.35));
-    g.addColorStop(1, '#1a0810');
-    ctx.fillStyle = g; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.restore();
-  }
-  const th = p.walk;
-  const amp = Math.abs(a.vx) > 4 ? 0.45 : 0.08;
-  for (const sd of [-1, 1]) {
-    const hip = amp * Math.sin(th + (sd > 0 ? Math.PI : 0));
-    chain(ctx, { x: sd * 7, y: HIP_Y }, hip, THIGH, 0.16, SHIN, 12, 10, sd < 0 ? dark : st.tint);
-  }
-  ctx.beginPath();
-  ctx.moveTo(-18, SHO_Y - 2);
-  ctx.quadraticCurveTo(-22, HIP_Y - 10, -12, HIP_Y + 4);
-  ctx.quadraticCurveTo(0, HIP_Y + 9, 12, HIP_Y + 4);
-  ctx.quadraticCurveTo(22, HIP_Y - 10, 18, SHO_Y - 2);
-  ctx.quadraticCurveTo(0, SHO_Y - 9, -18, SHO_Y - 2);
-  ctx.closePath();
-  ctx.fillStyle = bodyGrad(ctx, st.tint, SHO_Y, HIP_Y); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-  // vết nứt phát sáng trên ngực
-  glow(ctx, -2, SHO_Y + 14, 9, st.eye, 0.7);
-  ctx.strokeStyle = st.eye; ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(-7, SHO_Y + 6); ctx.lineTo(-1, SHO_Y + 15); ctx.lineTo(-5, SHO_Y + 20); ctx.lineTo(3, HIP_Y - 4);
-  ctx.stroke();
-  chain(ctx, { x: -16, y: SHO_Y + 3 }, 0.45 + Math.sin(th) * amp, UPPER, 0.35, FORE, 10, 8, dark);
-  const sw = p.swing > 0 ? lerp(-2.2, 1.0, p.swing) : -0.3 + Math.sin(th + 1) * amp * 0.5;
-  const arm = chain(ctx, { x: 16, y: SHO_Y + 3 }, sw, UPPER, 0.35, FORE, 11, 9, st.tint);
-  ctx.strokeStyle = '#f2ead6'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-  for (let i = -1; i <= 1; i++) {
-    ctx.beginPath();
-    ctx.moveTo(arm.end.x, arm.end.y);
-    ctx.lineTo(arm.end.x + Math.sin(sw + 0.35 + i * 0.42) * 11, arm.end.y + Math.cos(sw + 0.35 + i * 0.42) * 11);
-    ctx.stroke();
-  }
-  const cy = HEAD_Y + 2;
-  ellipse(ctx, 0, cy, 13.5, 13, 0, bodyGrad(ctx, st.tint, cy - 13, cy + 13), INK, 2.4);
-  for (const sd of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(sd * 8, cy - 8);
-    ctx.quadraticCurveTo(sd * 22, cy - 14, sd * 21, cy - 30);
-    ctx.quadraticCurveTo(sd * 15, cy - 18, sd * 3, cy - 11);
-    ctx.closePath();
-    ctx.fillStyle = sd > 0 ? '#3b2028' : '#2a161c'; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-  }
-  monsterEyes(ctx, -1, cy - 1, 5.5, 3.8, st.eye);
-  ctx.fillStyle = '#fff4e0';
-  for (let i = -2; i <= 2; i++) {
-    ctx.beginPath();
-    ctx.moveTo(i * 3.2 - 1, cy + 5); ctx.lineTo(i * 3.2 + 0.4, cy + 11 + (i % 2 ? 2 : 0)); ctx.lineTo(i * 3.2 + 1.8, cy + 5);
-    ctx.closePath(); ctx.fill();
-  }
+  ctx.translate(-11, -30);
+  ctx.rotate(-p.arm * 1.5);
+  box(ctx, -2, 0, 4, 14, c);
   ctx.restore();
+  box(ctx, 9, -30, 4, 14, c);
+  roundBox(ctx, -7, -43, 14, 11, c);
+  // sừng cong
+  for (const sd of [-1, 1]) {
+    box(ctx, sd * 6 - (sd < 0 ? 2 : 0), -46, 3, 4, ramp('#3a2430'));
+    box(ctx, sd * 9 - (sd < 0 ? 2 : 0), -50, 3, 5, ramp('#3a2430'));
+  }
+  eyes(ctx, st, -39, 3, 3);
+  r(ctx, -3, -35, 6, 1, '#ffe0d0');
 }
 
 function drawQueen(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  const dark = darken(st.tint, 0.42);
+  const c = ramp(st.tint);
+  const gown = ramp(darken(st.tint, 0.25));
+  const hair = ramp(darken(st.tint, 0.45));
+  // váy loe
+  for (let i = 0; i < 5; i++) box(ctx, -6 - i, -16 + i * 3, 12 + i * 2, 4, gown);
+  box(ctx, -6, -30, 12, 14, c);
   ctx.save();
-  ctx.translate(0, HIP_Y);
-  ctx.rotate(p.lean);
-  ctx.scale(1 / p.squash, p.squash);
-  ctx.translate(0, -HIP_Y);
-  // váy dài
-  ctx.beginPath();
-  ctx.moveTo(-13, HIP_Y - 6);
-  ctx.quadraticCurveTo(-30 - Math.sin(t * 2.2) * 3, HIP_Y + 26, -26, 2);
-  ctx.quadraticCurveTo(0, 9, 26, 2);
-  ctx.quadraticCurveTo(30 + Math.sin(t * 2.2) * 3, HIP_Y + 26, 13, HIP_Y - 6);
-  ctx.closePath();
-  const gd = ctx.createLinearGradient(0, HIP_Y - 6, 0, 2);
-  gd.addColorStop(0, st.tint);
-  gd.addColorStop(1, darken(st.tint, 0.55));
-  ctx.fillStyle = gd; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-  ctx.strokeStyle = alpha(st.eye, 0.35); ctx.lineWidth = 1.4;
-  for (const k of [-0.5, 0, 0.5]) {
-    ctx.beginPath();
-    ctx.moveTo(k * 10, HIP_Y - 4);
-    ctx.quadraticCurveTo(k * 20, HIP_Y + 20, k * 24, 0);
-    ctx.stroke();
-  }
-  // thân
-  ctx.beginPath();
-  ctx.moveTo(-11, SHO_Y - 2);
-  ctx.quadraticCurveTo(-10, HIP_Y - 14, -7, HIP_Y - 4);
-  ctx.lineTo(7, HIP_Y - 4);
-  ctx.quadraticCurveTo(10, HIP_Y - 14, 11, SHO_Y - 2);
-  ctx.quadraticCurveTo(0, SHO_Y - 8, -11, SHO_Y - 2);
-  ctx.closePath();
-  ctx.fillStyle = bodyGrad(ctx, st.tint, SHO_Y, HIP_Y); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
-  // tay
-  chain(ctx, { x: -11, y: SHO_Y + 2 }, 0.55 + Math.sin(t * 1.6) * 0.06, UPPER, 0.4, FORE, 7.5, 6, dark);
-  const sw = p.swing > 0 ? lerp(-2.3, 0.4, p.swing) : -0.6 + Math.sin(t * 1.6 + 1) * 0.08;
-  const arm = chain(ctx, { x: 11, y: SHO_Y + 2 }, sw, UPPER, 0.35, FORE, 8, 6.5, st.tint);
-  // trượng
-  ctx.save();
-  ctx.translate(arm.end.x, arm.end.y);
-  ctx.rotate(sw + 0.35);
-  ctx.fillStyle = '#4a3050';
-  ctx.beginPath(); ctx.roundRect(-2.2, -44, 4.4, 58, 2); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-  glow(ctx, 0, -50, 9, st.eye, 1.2);
-  ellipse(ctx, 0, -50, 7, 8.5, 0, st.eye, INK, 1.8);
-  ellipse(ctx, -2.2, -52, 2.2, 2.4, -0.3, alpha('#ffffff', 0.8));
+  ctx.translate(-8, -28);
+  ctx.rotate(-p.arm * 1.4);
+  box(ctx, -1, 0, 3, 11, c);
   ctx.restore();
-  // đầu + mạng che
-  const cy = HEAD_Y;
-  ellipse(ctx, 0, cy, 12, 12.5, 0, bodyGrad(ctx, lighten(st.tint, 0.35), cy - 12, cy + 12), INK, 2.2);
-  ctx.beginPath();
-  ctx.moveTo(-12, cy - 2);
-  ctx.quadraticCurveTo(-18, cy + 24, -10, cy + 34);
-  ctx.lineTo(10, cy + 32);
-  ctx.quadraticCurveTo(17, cy + 20, 12, cy - 2);
-  ctx.closePath();
-  ctx.fillStyle = alpha(darken(st.tint, 0.35), 0.55); ctx.fill();
-  monsterEyes(ctx, -1, cy - 1, 5, 3.4, st.eye);
-  // vương miện
-  ctx.beginPath();
-  ctx.moveTo(-10, cy - 9); ctx.lineTo(-11, cy - 20); ctx.lineTo(-5, cy - 14);
-  ctx.lineTo(0, cy - 24); ctx.lineTo(5, cy - 14); ctx.lineTo(11, cy - 20); ctx.lineTo(10, cy - 9);
-  ctx.closePath();
-  const gc = ctx.createLinearGradient(-11, cy - 24, 11, cy - 9);
-  gc.addColorStop(0, '#ffe98a'); gc.addColorStop(0.5, '#d8a63c'); gc.addColorStop(1, '#8a5c1e');
-  ctx.fillStyle = gc; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
-  ctx.restore();
+  box(ctx, 6, -28, 3, 11, c);
+  roundBox(ctx, -5, -40, 10, 10, ramp(lighten(st.tint, 0.3)));
+  box(ctx, -7, -38, 2, 16, hair);
+  box(ctx, 5, -38, 2, 16, hair);
+  const cr = ramp('#ffd23c');
+  box(ctx, -5, -44, 10, 3, cr);
+  for (let i = 0; i < 3; i++) box(ctx, -4 + i * 4, -46, 2, 2, cr);
+  eyes(ctx, st, -36, 3);
+  const orbY = -30 + (Math.sin(a.t * 2) > 0 ? 0 : -1);
+  pxGlow(ctx, 10, orbY, 6, st.eye, 1.3);
+  diamond(ctx, 10, orbY, 3, st.eye);
 }
 
 function drawLich(ctx: CanvasRenderingContext2D, st: MonsterStyle, a: AnimState, p: MPose): void {
-  const t = a.t + a.seed;
-  const cy = HEAD_Y - 4 + p.oy;
-  ctx.save();
-  ctx.rotate(p.lean * 0.7);
-  // áo choàng bay lơ lửng
-  ctx.beginPath();
-  ctx.moveTo(-20, SHO_Y + p.oy);
-  ctx.quadraticCurveTo(-30 + Math.sin(t * 2) * 4, HIP_Y + 10, -20 + Math.sin(t * 2) * 6, 2);
-  ctx.quadraticCurveTo(-8, -8, 0, 4);
-  ctx.quadraticCurveTo(9, -8, 20 + Math.sin(t * 2 + 1) * 6, 0);
-  ctx.quadraticCurveTo(30 + Math.sin(t * 2 + 1) * 4, HIP_Y + 10, 20, SHO_Y + p.oy);
-  ctx.quadraticCurveTo(0, SHO_Y - 12 + p.oy, -20, SHO_Y + p.oy);
-  ctx.closePath();
-  const g = ctx.createLinearGradient(0, SHO_Y - 12, 0, 4);
-  g.addColorStop(0, lighten(st.tint, 0.18));
-  g.addColorStop(0.6, st.tint);
-  g.addColorStop(1, darken(st.tint, 0.6));
-  ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.stroke();
-  // dây thắt phát sáng
-  ctx.strokeStyle = alpha(st.eye, 0.55); ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(-14, SHO_Y + 22); ctx.quadraticCurveTo(0, SHO_Y + 28, 14, SHO_Y + 22); ctx.stroke();
-  // tay xương cầm trượng
-  const sw = p.swing > 0 ? lerp(-2.2, 0.5, p.swing) : -0.7 + Math.sin(t * 1.4) * 0.1;
-  const arm = chain(ctx, { x: 13, y: SHO_Y + 4 + p.oy }, sw, UPPER, 0.35, FORE, 6.5, 5, '#ddd6c4');
-  ctx.save();
-  ctx.translate(arm.end.x, arm.end.y);
-  ctx.rotate(sw + 0.35);
-  ctx.fillStyle = '#3a3040';
-  ctx.beginPath(); ctx.roundRect(-2.2, -48, 4.4, 62, 2); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-  // vòng sọ trên trượng
-  glow(ctx, 0, -56, 10, st.eye, 1.2);
-  ellipse(ctx, 0, -56, 8, 7.5, 0, '#e6ded0', INK, 1.8);
-  for (const sd of [-1, 1]) ellipse(ctx, sd * 3, -57, 2, 2.4, 0, st.eye);
-  ctx.restore();
-  // mũ trùm + sọ
-  ellipse(ctx, 0, cy, 12, 13, 0, darken(st.tint, 0.3), INK, 2.2);
-  ellipse(ctx, 0, cy + 2, 8.5, 9.5, 0, '#141020');
-  for (const sd of [-1, 1]) {
-    glow(ctx, sd * 4, cy + 1, 3.4, st.eye, 1.1);
-    ellipse(ctx, sd * 4, cy + 1, 2.4, 3.2, 0, st.eye);
-  }
-  // linh hồn quay quanh
-  ctx.globalAlpha = 0.45;
+  const robe = ramp(st.tint);
+  const a0 = ctx.globalAlpha;
+  // thân áo choàng lơ lửng, gấu áo tan thành khói
   for (let i = 0; i < 4; i++) {
-    const ang = t * 1.1 + (i * TAU) / 4;
-    ellipse(ctx, Math.cos(ang) * 26, cy + 26 + Math.sin(ang * 1.3) * 10, 2.6, 2.6, 0, st.eye);
+    ctx.globalAlpha = a0 * (0.8 - i * 0.18);
+    const w = 14 - i * 3;
+    r(ctx, -w / 2, -12 + i * 3, w, 3, i % 2 === 0 ? robe.base : robe.dark);
   }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = a0;
+  box(ctx, -7, -28, 14, 16, robe);
+  r(ctx, -7, -22, 14, 2, lighten(st.tint, 0.25));
+  ctx.save();
+  ctx.translate(-9, -26);
+  ctx.rotate(-p.arm * 1.5);
+  box(ctx, -1, 0, 2, 9, robe);
+  box(ctx, -2, -12, 2, 14, ramp('#4a3a55'));
+  diamond(ctx, -1, -13, 3, st.eye);
   ctx.restore();
+  roundBox(ctx, -6, -40, 12, 12, ramp(darken(st.tint, 0.3)));
+  r(ctx, -4, -34, 8, 4, '#0e0a16');
+  eyes(ctx, st, -34, 3);
+  // linh hồn quay quanh
+  ctx.globalAlpha = a0 * 0.55;
+  for (let i = 0; i < 4; i++) {
+    const ang = a.t * 1.1 + (i * TAU) / 4;
+    r(ctx, Math.round(Math.cos(ang) * 12), Math.round(-20 + Math.sin(ang * 1.3) * 6), 2, 2, st.eye);
+  }
+  ctx.globalAlpha = a0;
+  void p;
 }
 
-// ============ CHÂN DUNG (dùng cho UI) ============
+// ============================================================================
+// CHÂN DUNG (dùng cho giao diện)
+// ============================================================================
 export function renderPortrait(
   canvas: HTMLCanvasElement, look: ChibiLook, t: number, action: AnimState['action'] = 'idle',
 ): void {
@@ -2461,38 +1472,33 @@ export function renderPortrait(
   if (!ctx) return;
   const W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = false;
 
-  // nền hào quang
-  const g = ctx.createRadialGradient(W / 2, H * 0.48, 2, W / 2, H * 0.52, H * 0.62);
-  g.addColorStop(0, alpha(look.aura, 0.34 + 0.1 * Math.sin(t * 2.6)));
-  g.addColorStop(0.6, alpha(look.aura, 0.08));
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  // tia sáng phía sau
-  ctx.save();
-  ctx.globalAlpha = 0.16;
-  ctx.translate(W / 2, H * 0.5);
-  for (let i = 0; i < 8; i++) {
-    ctx.rotate(TAU / 8);
-    ctx.fillStyle = look.aura;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(H * 0.7, -H * 0.05);
-    ctx.lineTo(H * 0.7, H * 0.05);
-    ctx.closePath();
-    ctx.fill();
+  // Nền dạng thẻ bài pixel: các dải ngang so le thay cho gradient mượt.
+  const cell = Math.max(2, Math.round(H / 26));
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = look.aura;
+  for (let i = 0; i < 26; i++) {
+    const w = Math.round((Math.sin(i * 0.42) * 0.5 + 0.5) * W * 0.8);
+    ctx.fillRect((W - w) / 2, i * cell, w, cell);
   }
-  ctx.restore();
+  ctx.globalAlpha = 0.24;
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * TAU + t * 0.25;
+    ctx.fillRect(
+      W / 2 + Math.cos(ang) * W * 0.42 - cell / 2,
+      H * 0.5 + Math.sin(ang) * H * 0.4 - cell / 2,
+      cell, cell,
+    );
+  }
+  ctx.globalAlpha = 1;
 
   ctx.save();
-  ctx.translate(W / 2, H * 0.965);
-  const s = (H * 0.86) / 104;
+  ctx.translate(W / 2, H * 0.97);
   drawHero(ctx, look, {
     t, gait: 0, action, actionT: (t * 0.55) % 1, facing: 1,
-    scale: s, hurt: 0, frozen: 0, vx: 0,
+    scale: (H * 0.9) / (HERO_CELLS * ART), hurt: 0, frozen: 0, vx: 0,
     seed: (look.hair.charCodeAt(1) % 7) * 0.7,
   });
   ctx.restore();
-  void luma;
 }

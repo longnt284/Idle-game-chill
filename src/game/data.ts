@@ -309,7 +309,7 @@ export const COMPANIONS: CompanionDef[] = [
  * - `trial` — CHỈ đổi bằng Huy Hiệu Tháp Thử Thách. Vàng và Ngọc không mua
  *   được: đây là thứ chứng minh đã qua tháp, mua được thì hết ý nghĩa.
  */
-export type SkinSource = 'gacha' | 'login' | 'shop' | 'trial';
+export type SkinSource = 'gacha' | 'login' | 'shop' | 'trial' | 'rollshop' | 'summon';
 export interface SkinDef {
   id: string; name: string; desc: string; source: SkinSource; look: ChibiLook;
 }
@@ -408,6 +408,221 @@ export const SHOP_SKINS: SkinDef[] = SKINS.filter((s) => s.source === 'shop');
 export const TRIAL_SKINS: SkinDef[] = SKINS.filter((s) => s.source === 'trial');
 /** Số Mảnh Trang Phục cần để ghép trọn một bộ. */
 export const SKIN_SHARD_COST = 10;
+
+// ============================================================================
+// TRANG PHỤC MỞ RỘNG — QUẦY QUAY (10 bộ) & ĐÀI TRIỆU HỒI (30 bộ)
+// ============================================================================
+/**
+ * Buff của trang phục. Cố ý rất nhỏ và có trần cứng: trang phục là thứ để
+ * KHOE, không phải để thay thế việc cày. Bộ đẹp nhất cộng chưa tới một phần
+ * mười những gì Ngọc Khảm và vũ khí mang lại, nên không ai bị ép phải quay.
+ * Chỉ bộ ĐANG MẶC mới tính buff — sưu tầm không cộng dồn.
+ */
+export interface SkinBuff {
+  /** Tỉ lệ (0.05 = +5%). */
+  atk?: number;
+  hp?: number;
+  /** Cộng thẳng vào tỉ lệ chí mạng. */
+  crit?: number;
+  aspd?: number;
+}
+export function skinBuffText(b: SkinBuff | undefined): string {
+  if (!b) return '—';
+  const out: string[] = [];
+  if (b.atk) out.push(`+${Math.round(b.atk * 100)}% Công`);
+  if (b.hp) out.push(`+${Math.round(b.hp * 100)}% Máu`);
+  if (b.crit) out.push(`+${Math.round(b.crit * 100)}% Chí mạng`);
+  if (b.aspd) out.push(`+${Math.round(b.aspd * 100)}% Tốc đánh`);
+  return out.length > 0 ? out.join(' · ') : '—';
+}
+
+/** Rút gọn khai báo diện mạo — 40 bộ mới nên mỗi bộ phải gọn một dòng. */
+function L(
+  hair: string, outfit: string, outfit2: string, skin: string, eyes: string,
+  hairStyle: HairStyle, weapon: WeaponKind, accessory: AccessoryKind, aura: string,
+  cape?: string, skinFx?: number,
+): ChibiLook {
+  return { hair, outfit, outfit2, skin, eyes, hairStyle, weapon, accessory, aura, cape, skinFx };
+}
+
+// ---------------------------------------------------------------------------
+// A. QUẦY QUAY TRANG PHỤC — 10 bộ
+// ---------------------------------------------------------------------------
+/**
+ * Quầy bày `ROLL_SHOP_SLOTS` bộ, tự thay hàng mỗi `ROLL_SHOP_WINDOW_H` giờ.
+ *
+ * Hai trục cân bằng, và chúng ngược chiều nhau có chủ đích:
+ * - `weight` — cơ hội bộ đó XUẤT HIỆN trên quầy (tổng 100).
+ * - `price`  — Ngọc phải trả để MUA khi nó đã xuất hiện.
+ * Bộ đẹp vừa hiếm gặp vừa đắt, nên nhìn thấy nó trên quầy đã là một sự kiện,
+ * và mua được lại là một sự kiện khác. Nếu chỉ hiếm mà rẻ thì quầy thành máy
+ * phát đồ; chỉ đắt mà dễ gặp thì tiền mất hết ý nghĩa.
+ */
+export interface RollSkinDef extends SkinDef {
+  rarity: Rarity;
+  /** Trọng số xuất hiện trên quầy (tổng của cả bảng = 100). */
+  weight: number;
+  /** Giá Ngọc. */
+  price: number;
+  buff?: SkinBuff;
+}
+export const ROLL_SKINS: RollSkinDef[] = [
+  {
+    id: 'rs_linen', name: 'Lữ Khách Áo Vải', desc: 'Bộ đồ đi đường bạc màu — không đẹp, nhưng chưa rách lần nào.',
+    source: 'rollshop', rarity: 'common', weight: 22, price: 600,
+    look: L('#6b4a2e', '#9a8666', '#5f5040', '#e8bd93', '#4a3520', 'short', 'sword', 'none', '#9db0c4'),
+  },
+  {
+    id: 'rs_hunter', name: 'Thợ Săn Đồng Cỏ', desc: 'Da thuộc ám mùi cỏ ướt và khói bếp.',
+    source: 'rollshop', rarity: 'common', weight: 20, price: 900, buff: { atk: 0.01 },
+    look: L('#8a5a2e', '#6f7a44', '#43502a', '#f0c49a', '#6a8a3a', 'pony', 'bow', 'headband', '#9db0c4'),
+  },
+  {
+    id: 'rs_ranger', name: 'Kỵ Binh Rừng Sồi', desc: 'Áo choàng xanh rêu, khoác lên là cả khu rừng im tiếng.',
+    source: 'rollshop', rarity: 'rare', weight: 16, price: 2_400, buff: { atk: 0.02 },
+    look: L('#3f2f22', '#2f6b46', '#1c4029', '#e8bd93', '#4fd08a', 'wild', 'twinblade', 'none', '#3fb9ff', '#1c4029'),
+  },
+  {
+    id: 'rs_tide', name: 'Triều Bạc Hải Đăng', desc: 'Vảy cá khâu thành giáp, sáng lên mỗi khi thuỷ triều lên.',
+    source: 'rollshop', rarity: 'rare', weight: 13, price: 3_200, buff: { hp: 0.02 },
+    look: L('#bfe6ff', '#2b6f96', '#17415a', '#f0e4dc', '#7de0ff', 'long', 'spear', 'none', '#3fb9ff', '#2b6f96'),
+  },
+  {
+    id: 'rs_emberguard', name: 'Vệ Binh Tro Tàn', desc: 'Giáp nung ba lần trong lò Liệt Địa, nguội rồi vẫn ấm tay.',
+    source: 'rollshop', rarity: 'epic', weight: 10, price: 8_000, buff: { atk: 0.03 },
+    look: L('#ff9a4c', '#7a2a16', '#43140a', '#e0a878', '#ffc45c', 'spiky', 'greatsword', 'horns', '#ffb43c', '#8a3010', 1),
+  },
+  {
+    id: 'rs_frostvow', name: 'Thệ Ước Băng Sương', desc: 'Lời thề đóng băng giữa không trung, chưa ai nghe hết câu.',
+    source: 'rollshop', rarity: 'epic', weight: 8, price: 9_600, buff: { hp: 0.03, crit: 0.01 },
+    look: L('#e6f6ff', '#3f6f96', '#1f3d55', '#f0e4dc', '#9fe8ff', 'bun', 'staff', 'crown', '#8cdcff', '#3f6f96', 1),
+  },
+  {
+    id: 'rs_stormcall', name: 'Triệu Lôi Sứ', desc: 'Sấm gọi trước, người tới sau — chưa bao giờ ngược lại.',
+    source: 'rollshop', rarity: 'legendary', weight: 5, price: 24_000, buff: { atk: 0.05, aspd: 0.02 },
+    look: L('#fff08a', '#2b2f80', '#141a48', '#e8bd93', '#fff27a', 'wild', 'spear', 'horns', '#a8b4ff', '#2b2f80', 2),
+  },
+  {
+    id: 'rs_dawnblade', name: 'Kiếm Sĩ Rạng Đông', desc: 'Bộ giáp bắt được tia nắng đầu tiên và không trả lại.',
+    source: 'rollshop', rarity: 'legendary', weight: 3.5, price: 32_000, buff: { atk: 0.05, hp: 0.03 },
+    look: L('#ffe6a8', '#e8d4a0', '#a8874e', '#ffe8d0', '#ffd23c', 'long', 'sword', 'halo', '#ffd23c', '#f0c86a', 2),
+  },
+  {
+    id: 'rs_eclipse', name: 'Nhật Thực Vương', desc: 'Ngày anh khoác nó lên, mặt trời tắt đúng một khắc.',
+    source: 'rollshop', rarity: 'mythic', weight: 1.8, price: 70_000,
+    buff: { atk: 0.07, hp: 0.05, crit: 0.02 },
+    look: L('#20202e', '#1b1424', '#0c0812', '#d8c8b8', '#ffb43c', 'hood', 'scythe', 'mask', '#ff9a3c', '#2a1a10', 3),
+  },
+  {
+    id: 'rs_worldtree', name: 'Thế Giới Thụ Chi Chủ', desc: 'Rễ cây mọc xuyên qua giáp, và anh để mặc nó mọc.',
+    source: 'rollshop', rarity: 'mythic', weight: 0.7, price: 130_000,
+    buff: { atk: 0.09, hp: 0.08, crit: 0.03, aspd: 0.03 },
+    look: L('#c8f0a8', '#2f5a3a', '#16301f', '#efe2d2', '#8dff9a', 'wild', 'hammer', 'crown', '#7dff5a', '#2f5a3a', 4),
+  },
+];
+/** Số ô bày hàng của quầy. */
+export const ROLL_SHOP_SLOTS = 4;
+/** Quầy tự thay hàng mỗi bấy nhiêu giờ. */
+export const ROLL_SHOP_WINDOW_H = 8;
+/** Ngọc cho một lượt quay lại quầy khi đã hết lượt miễn phí trong ngày. */
+export const ROLL_SHOP_REROLL_COST = 3_500;
+/** Mỗi ngày được bấy nhiêu lượt quay lại miễn phí. */
+export const ROLL_SHOP_FREE_PER_DAY = 1;
+export const ROLL_WEIGHT_TOTAL = ROLL_SKINS.reduce((n, s) => n + s.weight, 0);
+export const rollSkinById = (id: string): RollSkinDef | undefined =>
+  ROLL_SKINS.find((s) => s.id === id);
+
+// ---------------------------------------------------------------------------
+// B. ĐÀI TRIỆU HỒI TRANG PHỤC — 30 bộ
+// ---------------------------------------------------------------------------
+/**
+ * Bể quay riêng, KHÔNG dùng chung với Đài Triệu Hồi đồng hành: trộn chung thì
+ * người muốn đồng hành phải nuốt trang phục và ngược lại, và cả hai bể đều
+ * loãng đi. Giá một lượt bằng đúng 5 lần rèn vũ khí — trang phục là thứ trưng
+ * bày, nên phải đắt hơn hẳn thứ ảnh hưởng trực tiếp tới sức mạnh.
+ */
+export interface SummonSkinDef extends SkinDef {
+  rarity: Rarity;
+  buff?: SkinBuff;
+}
+
+/** Tỉ lệ ra từng bậc trong một lượt quay trang phục (tổng = 1). */
+export const SKIN_SUMMON_RATE: Record<Rarity, number> = {
+  common: 0.524,
+  rare: 0.30,
+  epic: 0.13,
+  legendary: 0.04,
+  mythic: 0.006,
+};
+/** Thứ tự tra bảng khi quay — từ bậc cao xuống thấp. */
+const SKIN_RATE_ORDER: Rarity[] = ['mythic', 'legendary', 'epic', 'rare', 'common'];
+export function rollSkinRarity(r = Math.random()): Rarity {
+  let acc = 0;
+  for (const k of SKIN_RATE_ORDER) {
+    acc += SKIN_SUMMON_RATE[k];
+    if (r < acc) return k;
+  }
+  return 'common';
+}
+
+export const SUMMON_SKINS: SummonSkinDef[] = [
+  // ---- THƯỜNG (6) ----
+  { id: 'ss_apprentice', name: 'Tập Sự Lò Rèn', desc: 'Tạp dề còn nguyên vết than.', source: 'summon', rarity: 'common', look: L('#4a3a2e', '#8a7458', '#544537', '#e8bd93', '#5a4530', 'short', 'hammer', 'none', '#9db0c4') },
+  { id: 'ss_militia', name: 'Dân Binh Cổng Làng', desc: 'Giáp da vá ba chỗ, vẫn đứng gác đủ ca.', source: 'summon', rarity: 'common', look: L('#6a5a3a', '#6e6250', '#413a2e', '#f0c49a', '#7a6a3a', 'mohawk', 'spear', 'none', '#9db0c4') },
+  { id: 'ss_wanderer', name: 'Kẻ Lang Thang', desc: 'Đi mãi tới mức quên mất mình định đi đâu.', source: 'summon', rarity: 'common', look: L('#3a3a44', '#5a5464', '#33303c', '#e0a878', '#8a8a9a', 'hood', 'sword', 'none', '#9db0c4', '#33303c') },
+  { id: 'ss_fisher', name: 'Ngư Phủ Bến Sương', desc: 'Áo tơi bện cói, ngấm muối tới cứng đờ.', source: 'summon', rarity: 'common', look: L('#5a4a3a', '#4a6a70', '#2c4045', '#f5d0a8', '#6ac0c8', 'bun', 'spear', 'none', '#9db0c4') },
+  { id: 'ss_scribe', name: 'Thư Lại Đèn Dầu', desc: 'Mực dính tay ba năm chưa phai.', source: 'summon', rarity: 'common', look: L('#2e2a2a', '#7a7060', '#48423a', '#ffe0c0', '#5a5040', 'short', 'orb', 'none', '#9db0c4') },
+  { id: 'ss_digger', name: 'Phu Đào Hầm', desc: 'Thuộc lòng từng ngã rẽ dưới lòng đất.', source: 'summon', rarity: 'common', look: L('#4a3a30', '#8a6a44', '#503c28', '#e0a878', '#c8a05a', 'wild', 'hammer', 'none', '#9db0c4') },
+  // ---- HIẾM (6) ----
+  { id: 'ss_bladedancer', name: 'Vũ Kiếm Giả', desc: 'Chém xong mới nghe thấy tiếng gió.', source: 'summon', rarity: 'rare', look: L('#e8e8f0', '#3a4a7a', '#222c4a', '#f0c49a', '#8cbcff', 'pony', 'twinblade', 'headband', '#3fb9ff', '#222c4a') },
+  { id: 'ss_gravekeep', name: 'Người Giữ Mộ', desc: 'Đếm bia đá thay vì đếm ngày.', source: 'summon', rarity: 'rare', look: L('#5a5a6a', '#3a3a48', '#22222c', '#d8c8b8', '#a8b0c0', 'hood', 'scythe', 'none', '#3fb9ff', '#22222c') },
+  { id: 'ss_beastcall', name: 'Kẻ Gọi Thú', desc: 'Sói rừng chạy tới trước khi anh kịp huýt sáo.', source: 'summon', rarity: 'rare', look: L('#8a6a4a', '#6a4a30', '#3e2a1a', '#e8bd93', '#e8a83c', 'wild', 'daggers', 'ears', '#3fb9ff') },
+  { id: 'ss_lanternvow', name: 'Thề Dưới Đèn Lồng', desc: 'Đèn tắt thì lời thề hết hạn — nên đèn không bao giờ tắt.', source: 'summon', rarity: 'rare', look: L('#2a2a33', '#8a3a3a', '#4e1e1e', '#f5d0a8', '#ffb43c', 'bun', 'orb', 'none', '#3fb9ff', '#4e1e1e') },
+  { id: 'ss_dunerider', name: 'Kỵ Sĩ Cồn Cát', desc: 'Khăn trùm kín mặt, chỉ chừa đúng hai con mắt.', source: 'summon', rarity: 'rare', look: L('#c8a86a', '#c8b088', '#8a7450', '#e0a878', '#e8c85a', 'hood', 'sword', 'mask', '#3fb9ff', '#c8b088') },
+  { id: 'ss_moss', name: 'Ẩn Sĩ Rêu Xanh', desc: 'Ngồi yên lâu tới mức rêu mọc lên vai.', source: 'summon', rarity: 'rare', look: L('#7aa86a', '#4a6a44', '#2a3e28', '#e8d0b0', '#8dff9a', 'long', 'staff', 'none', '#3fb9ff') },
+  // ---- CỰC HIẾM (7) ----
+  { id: 'ss_stormpike', name: 'Lôi Kích Tướng', desc: 'Ngọn thương hút sét như hút nước.', source: 'summon', rarity: 'epic', look: L('#ffe97a', '#3a4a8a', '#1e2650', '#e8bd93', '#ffe97a', 'spiky', 'spear', 'horns', '#ffb43c', '#1e2650') },
+  { id: 'ss_ashveil', name: 'Màn Tro Che Mặt', desc: 'Tro bám vào giáp thành một lớp áo thứ hai.', source: 'summon', rarity: 'epic', look: L('#9a8d84', '#4a3a34', '#281e1a', '#d8b898', '#ff7a3c', 'hood', 'scythe', 'mask', '#ffb43c', '#3a2a22', 1) },
+  { id: 'ss_glasssaint', name: 'Thánh Nữ Thuỷ Tinh', desc: 'Giáp trong suốt, nhìn thấy cả nhịp tim.', source: 'summon', rarity: 'epic', look: L('#eaf6ff', '#a8d0e8', '#6a90a8', '#fff0e8', '#8cdcff', 'long', 'orb', 'halo', '#ffb43c', '#c8e4f5', 1) },
+  { id: 'ss_ironvow', name: 'Thiết Thệ Hộ Vệ', desc: 'Lời hứa nặng bằng đúng bộ giáp anh mang.', source: 'summon', rarity: 'epic', look: L('#8a8a9a', '#6a6a7a', '#3c3c48', '#e8bd93', '#c8d8e8', 'short', 'shield', 'none', '#ffb43c', '#3c3c48', 1) },
+  { id: 'ss_venomsilk', name: 'Tơ Độc Cửu Trùng', desc: 'Chỉ khâu áo được rút từ tuyến độc của thứ dưới đầm.', source: 'summon', rarity: 'epic', look: L('#5aa86a', '#3a6a4a', '#1e3a2a', '#e8d0b8', '#8dff9a', 'twin', 'daggers', 'none', '#ffb43c', '#1e3a2a', 1) },
+  { id: 'ss_bellringer', name: 'Kẻ Rung Chuông Tử', desc: 'Một tiếng chuông, một cái tên bị xoá.', source: 'summon', rarity: 'epic', look: L('#2e2a3a', '#4a3a5a', '#241a30', '#d8c8b8', '#c9a8ff', 'hood', 'hammer', 'none', '#ffb43c', '#241a30', 1) },
+  { id: 'ss_emberpilgrim', name: 'Hành Giả Đốm Lửa', desc: 'Đi tới đâu, đốm lửa nhỏ theo tới đó.', source: 'summon', rarity: 'epic', look: L('#ffb347', '#8a4a2a', '#4e2414', '#f0c49a', '#ffd23c', 'pony', 'staff', 'headband', '#ffb43c', '#8a4a2a', 1) },
+  // ---- HUYỀN THOẠI (6) ----
+  { id: 'ss_moonreaper', name: 'Nguyệt Liêm Sứ Giả', desc: 'Lưỡi hái cong đúng bằng độ khuyết của trăng đêm đó.', source: 'summon', rarity: 'legendary', buff: { atk: 0.02 }, look: L('#dfe8ff', '#2a2a4e', '#141428', '#efe2f2', '#c9a8ff', 'long', 'scythe', 'crown', '#ff4fd8', '#2a2a4e', 2) },
+  { id: 'ss_sunspear', name: 'Nhật Thương Thần Vệ', desc: 'Cán thương nóng tới mức không ai khác cầm nổi.', source: 'summon', rarity: 'legendary', buff: { atk: 0.02 }, look: L('#ffd76e', '#c8912a', '#7a5414', '#ffe8d0', '#fff27a', 'spiky', 'spear', 'halo', '#ff4fd8', '#c8912a', 2) },
+  { id: 'ss_abyssknight', name: 'Thâm Uyên Kỵ Sĩ', desc: 'Giáp mang về từ nơi ánh sáng quay đầu.', source: 'summon', rarity: 'legendary', buff: { hp: 0.02 }, look: L('#3ae0c8', '#123a4c', '#07202c', '#cfe0d4', '#3fe0b0', 'hood', 'greatsword', 'mask', '#ff4fd8', '#0b2a34', 2) },
+  { id: 'ss_bloodopera', name: 'Huyết Ca Vũ Cơ', desc: 'Múa xong một khúc thì sân khấu không còn ai đứng.', source: 'summon', rarity: 'legendary', buff: { crit: 0.01 }, look: L('#e85a7a', '#7a1030', '#40081a', '#f5d8c8', '#ff3b52', 'twin', 'twinblade', 'none', '#ff4fd8', '#40081a', 2) },
+  { id: 'ss_thunderthrone', name: 'Lôi Toạ Đế Vương', desc: 'Ngai làm bằng sét đông cứng, ngồi vào là tê tới xương.', source: 'summon', rarity: 'legendary', buff: { aspd: 0.02 }, look: L('#fff08a', '#3a2a8a', '#1a1246', '#e8bd93', '#a8b4ff', 'wild', 'hammer', 'crown', '#ff4fd8', '#3a2a8a', 2) },
+  { id: 'ss_paleoracle', name: 'Bạch Tiên Tri', desc: 'Nói trước cái chết của người khác, trừ của chính mình.', source: 'summon', rarity: 'legendary', buff: { hp: 0.02 }, look: L('#ffffff', '#d8d0e8', '#8a82a0', '#fff0e8', '#c9a8ff', 'long', 'orb', 'halo', '#ff4fd8', '#d8d0e8', 2) },
+  // ---- THẦN THOẠI: năm bộ đẹp nhất, cũng khó ra nhất (5) ----
+  { id: 'ss_dragonvein', name: 'Long Mạch Chân Nhân', desc: 'Vảy rồng mọc dọc sống lưng, và anh gọi đó là sống lưng của mình.', source: 'summon', rarity: 'mythic', buff: { atk: 0.06, hp: 0.04 }, look: L('#ff8a3c', '#8a2a12', '#48120a', '#e8b48a', '#ffd23a', 'wild', 'greatsword', 'horns', '#7dff5a', '#6a1c08', 3) },
+  { id: 'ss_starforge', name: 'Tinh Lô Đoạt Thiên', desc: 'Giáp rèn trong một ngôi sao đang chết.', source: 'summon', rarity: 'mythic', buff: { atk: 0.06, crit: 0.02 }, look: L('#cfe8ff', '#1b1b52', '#0a0a26', '#efe2f2', '#a8f0ff', 'spiky', 'sword', 'crown', '#7dff5a', '#2e2a86', 3) },
+  { id: 'ss_voidsovereign', name: 'Hư Vô Chí Tôn', desc: 'Chỗ anh đứng, không gian lùi ra một bước.', source: 'summon', rarity: 'mythic', buff: { atk: 0.07, aspd: 0.03 }, look: L('#c9a8ff', '#20143a', '#0e0620', '#e0d0e8', '#a78bfa', 'long', 'scythe', 'mask', '#7dff5a', '#1a0e2c', 4) },
+  { id: 'ss_lifebloom', name: 'Sinh Mệnh Khai Hoa', desc: 'Mỗi vết thương trên giáp nở ra một bông hoa.', source: 'summon', rarity: 'mythic', buff: { hp: 0.08, atk: 0.04 }, look: L('#ffd0e8', '#3f7a52', '#1d4029', '#fff0e8', '#8dff9a', 'bun', 'staff', 'halo', '#7dff5a', '#4f9a68', 4) },
+  { id: 'ss_eternalking', name: 'Vĩnh Hằng Đế Chủ', desc: 'Đội vương miện lâu tới mức không ai nhớ nổi ai trao nó.', source: 'summon', rarity: 'mythic', buff: { atk: 0.08, hp: 0.06, crit: 0.02, aspd: 0.02 }, look: L('#fff4c8', '#f0e4c0', '#a08a4e', '#fff0e0', '#ffd23c', 'long', 'twinblade', 'crown', '#7dff5a', '#e8c86a', 5) },
+];
+
+/** Giá triệu hồi trang phục — đúng 5 lần giá rèn vũ khí cùng số lượt. */
+export const SKIN_GACHA_MUL = 5;
+export const summonSkinById = (id: string): SummonSkinDef | undefined =>
+  SUMMON_SKINS.find((s) => s.id === id);
+/** Hoàn Ngọc khi quay trúng bộ đã có — theo bậc, đủ để không thấy phí lượt. */
+export const SKIN_DUPE_REFUND: Record<Rarity, number> = {
+  common: 120, rare: 300, epic: 900, legendary: 3_000, mythic: 12_000,
+};
+
+// Hai bể mới nhập vào danh sách chung để tủ đồ, chân dung và bản lưu tra cứu
+// được bằng đúng một đường như mọi bộ cũ.
+SKINS.push(...ROLL_SKINS, ...SUMMON_SKINS);
+/** Bộ chỉ mua ở Quầy Quay. */
+export const ROLLSHOP_SKIN_IDS = new Set(ROLL_SKINS.map((s) => s.id));
+/** Bộ chỉ quay ở Đài Triệu Hồi Trang Phục. */
+export const SUMMON_SKIN_IDS = new Set(SUMMON_SKINS.map((s) => s.id));
+/** Buff của một bộ bất kỳ (không phải bộ nào cũng có). */
+export function skinBuffOf(id: string): SkinBuff | undefined {
+  return rollSkinById(id)?.buff ?? summonSkinById(id)?.buff;
+}
 
 // ============ CỬA HÀNG ============
 /**
@@ -537,6 +752,14 @@ export const WGACHA_COST = hike(150);
 export const WGACHA_X10_COST = hike(1350);
 /** Rèn ×100: chiết khấu 15% so với 100 lượt lẻ, giống nhịp của Triệu Hồi ×100. */
 export const WGACHA_X100_COST = Math.round(WGACHA_COST * 100 * 0.85);
+/**
+ * Triệu Hồi Trang Phục: đúng ×5 giá rèn vũ khí ở mọi mức lượt.
+ * Neo vào giá vũ khí thay vì đặt số cứng, nên mọi lần cân bằng lại giá Ngọc
+ * sau này chỉ phải sửa một chỗ và hai bể vẫn giữ nguyên tỉ lệ với nhau.
+ */
+export const SKIN_SUMMON_COST = WGACHA_COST * SKIN_GACHA_MUL;
+export const SKIN_SUMMON_X10_COST = WGACHA_X10_COST * SKIN_GACHA_MUL;
+export const SKIN_SUMMON_X100_COST = WGACHA_X100_COST * SKIN_GACHA_MUL;
 
 // ---------- vũ khí: 10 bậc × 6 loại ----------
 // Trùng lặp không còn là "cộng thêm chút công" mà là nguyên liệu: đủ 6 mảnh

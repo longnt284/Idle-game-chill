@@ -17,8 +17,9 @@ npm run typecheck
 | --- | --- |
 | `src/game/data.ts` | Toàn bộ dữ liệu tĩnh và **hằng số cân bằng** (`BAL`). Mọi con số ảnh hưởng tới độ khó nằm ở đây. |
 | `src/game/engine.ts` | Vòng lặp trò chơi, chiến đấu, kinh tế, lưu/tải. Không chứa mã vẽ nhân vật. |
-| `src/game/sprites.ts` | Dựng nhân vật bằng hệ xương khớp: tư thế là hàm thuần của `AnimState`. Chất liệu vũ khí = bậc rèn (quyết định CÓ những lớp nào) phủ lên bảng màu skin (quyết định lớp đó MÀU GÌ) — tách hai trục nên một bộ skin dùng được với mọi bậc. Hành động dùng chuỗi khung khoá (`MELEE_TRACK`, `CAST_TRACK`) nội suy liên tục — đừng quay lại kiểu cộng chồng nhiều pha, nó gây gãy khúc ở chỗ nối. |
-| `src/game/scene.ts` | Bối cảnh thủ tục: 9 lớp parallax, 10 vùng, ánh sáng đuốc, thời tiết. |
+| `src/game/pixel.ts` | Nguyên thủy vẽ **pixel-art**: lưới ô, bảng 5 tông từ một màu gốc, dệt nhiễu (dither) thay gradient, quầng sáng dạng bậc thang. Mọi thứ khác vẽ qua đây. |
+| `src/game/sprites.ts` | Dựng nhân vật bằng ô pixel, **nhìn thẳng về phía người chơi**: tư thế là hàm thuần của `AnimState`. Chất liệu vũ khí = bậc rèn (quyết định CÓ những lớp nào) phủ lên bảng màu skin (quyết định lớp đó MÀU GÌ) — tách hai trục nên một bộ skin dùng được với mọi bậc. Hành động dùng chuỗi khung khoá (`MELEE_TRACK`, `CAST_TRACK`) nội suy liên tục — đừng quay lại kiểu cộng chồng nhiều pha, nó gây gãy khúc ở chỗ nối. |
+| `src/game/scene.ts` | Bối cảnh thủ tục theo ngôn ngữ hình pixel-art: 7 lớp parallax, 10 vùng (`outdoor` quyết định vẽ mây/cây/hàng rào hay trần hang/thạch nhũ/cột), nền lát ô, ánh sáng đuốc, thời tiết. |
 | `src/game/color.ts` | Phép biến đổi màu có ghi nhớ (renderer gọi hàng trăm lần mỗi khung hình). |
 | `src/game/daily.ts` | Lịch điểm danh 30 ô và cách quy đổi từng loại phần thưởng. |
 | `src/game/quests.ts` | Nhiệm vụ ngày/tuần và đường mùa giải Huyết Lệnh. Nhiệm vụ **không có bộ đếm riêng**: mỗi ô ghi mốc bộ đếm lúc sinh ra, tiến độ là hiệu số. |
@@ -30,6 +31,26 @@ npm run typecheck
 | `src/game/types.ts` | Kiểu dùng chung giữa engine và renderer. |
 | `src/game/audio.ts` | Âm thanh tổng hợp bằng Web Audio, nền đổi cao độ theo vùng. |
 | `src/ui/` | Lớp giao diện React đặt trong hệ toạ độ 960×540 rồi phóng theo khung. |
+
+## Đồ hoạ
+
+Toàn bộ hình ảnh là **pixel-art 2D** dựng bằng thủ tục, không tải một tệp ảnh
+nào. Ba luật giữ cho nó không trôi về kiểu vector cũ:
+
+1. **Mọi thứ vẽ trên lưới ô.** `pixel.ts` giữ cạnh ô (`ART` cho nhân vật,
+   `CELL` cho cảnh); renderer nhân lưới lên rồi mới vẽ, nên phóng to bao nhiêu
+   ô vẫn vuông vức. Không `arc`, không gradient mượt, không `shadowBlur`.
+2. **Ba tông cho mỗi chất liệu, cộng một viền tối.** `ramp()` sinh sẵn bảng
+   đó. Thêm tông thứ tư là hình bắt đầu nhoè, và cái mất đầu tiên luôn là độ
+   tách bạch giữa nhân vật và nền.
+3. **Chuyển sắc bằng dệt nhiễu (`dither`), không bằng gradient.** Chỉ dùng ở
+   chỗ giáp ranh và dùng mỏng — phủ rộng thì cả màn hình thành hoa văn ca-rô.
+
+Đội hình **quay mặt về phía người chơi** và xếp ba hàng cách đều 56px
+(`LANE_Y` trong `engine.ts`), ba hàng lệch nhau nửa bước chân (`LANE_ANCHOR`,
+`LANE_GAP`) để đầu người hàng sau rơi đúng vào khe giữa hai người hàng trước.
+Trước đây cả đội đứng nghiêng và ba hàng lùi dần sang trái, nên nhìn vào chỉ
+thấy lưng và không đếm nổi đội hình.
 
 ## Các hệ thống chính
 
@@ -49,9 +70,12 @@ npm run typecheck
 | **Thăng Hoa** | `BAL.SEAL_*` | Đổi độ sâu lấy hệ số nhân vĩnh viễn. |
 | **Điểm Danh** | `DAILY_CALENDAR` trong `daily.ts` | Lịch 30 ô, reset đầu mỗi tháng dương lịch. Ô mở theo **thứ tự lần điểm danh** trong tháng, không theo ngày trong tháng, nên bỏ lỡ một ngày chỉ làm chậm lịch chứ không đốt mất phần thưởng. |
 | **Trang phục ghép mảnh** | `LOGIN_SKINS`, `SKIN_SHARD_COST` | Sáu bộ **chỉ** đổi được bằng Mảnh Trang Phục từ điểm danh. `rollOne` quay trên `GACHA_SKINS` và `buySkin` chặn nguồn `login` — hai chốt này giữ cho việc quay lại mỗi ngày còn giá trị. |
+| **Quầy Quay Trang Phục** | `ROLL_SKINS` trong `data.ts` | 10 bộ, quầy bày `ROLL_SHOP_SLOTS` ô và **tự thay hàng mỗi 8 giờ**. Mỗi ngày 1 lượt quay lại miễn phí, sau đó tốn `ROLL_SHOP_REROLL_COST` Ngọc. `weight` là cơ hội XUẤT HIỆN, `price` là giá MUA — hai trục ngược chiều nhau nên bộ đẹp vừa hiếm gặp vừa đắt. Dàn hàng suy ra tất định từ (cửa sổ, số lần quay lại) nên tải lại trang không đổi hàng. |
+| **Triệu Hồi Trang Phục** | `SUMMON_SKINS` trong `data.ts` | Bể riêng 30 bộ (5 Thần Thoại + 6 Huyền Thoại + 7 Cực Hiếm + 6 Hiếm + 6 Thường), quay ×1/×10/×100, giá đúng **×5 giá rèn vũ khí** (`SKIN_GACHA_MUL`). Mỗi 10 lượt bảo hiểm ≥1 Cực Hiếm; trùng thì hoàn Ngọc theo `SKIN_DUPE_REFUND`. |
+| **Buff trang phục** | `SkinBuff`, `skinBuffOf` | Chỉ bộ **đang mặc** mới tính, và cộng cho toàn đội. Cộng SAU trần vật phẩm trong `itemBonus()` để trần của vật phẩm không nuốt mất. Cố ý rất nhỏ — trang phục là thứ để khoe, không thay được việc cày. |
 | **Thành tựu** | `CATS` trong `achievements.ts` | 500 mốc = 26 chỉ số × bảng ngưỡng, thưởng Ngọc theo bậc. `checkAchievements()` quét toàn bộ mỗi 2 giây thay vì rải kiểm tra vào từng điểm cộng — rẻ, và không thể treo mốc. |
 
-Bốn bất biến của các hệ thống trên, phá là hỏng thiết kế:
+Những bất biến của các hệ thống trên, phá là hỏng thiết kế:
 
 1. `DAILY_CLOTH_TOTAL === SKIN_SHARD_COST` — đi đủ một tháng ghép được đúng
    một bộ, không sớm hơn một ngày nào. `daily.ts` tự cảnh báo nếu lệch.

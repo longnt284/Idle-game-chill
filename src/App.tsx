@@ -5,7 +5,7 @@ import { TitleScreen, StoryScreen, EndScreen } from './ui/screens';
 import {
   HudOverlay, SummonModal, PartyModal, EquipModal, SkinModal, WeaponModal,
   PauseModal, PrestigeModal, OfflineModal, KaelModal, DailyModal, AchievementModal,
-  ShopModal, QuestModal, TrialModal, ExpeditionModal,
+  ShopModal, QuestModal, TrialModal, ExpeditionModal, SkinShopModal, SkinSummonModal,
 } from './ui/panels';
 import type { PanelId } from './ui/panels';
 
@@ -157,6 +157,8 @@ export default function App(): React.JSX.Element {
           {inGame && eng && meta && panel === 'daily' && <DailyModal meta={meta} engine={eng} onClose={closePanel} />}
           {inGame && eng && meta && panel === 'achievement' && <AchievementModal meta={meta} engine={eng} onClose={closePanel} />}
           {inGame && eng && meta && panel === 'shop' && <ShopModal meta={meta} engine={eng} onClose={closePanel} />}
+          {inGame && eng && meta && panel === 'skinshop' && <SkinShopModal meta={meta} engine={eng} onClose={closePanel} />}
+          {inGame && eng && meta && panel === 'skinsummon' && <SkinSummonModal meta={meta} engine={eng} onClose={closePanel} />}
           {inGame && eng && meta && panel === 'quest' && <QuestModal meta={meta} engine={eng} onClose={closePanel} />}
           {inGame && eng && meta && panel === 'trial' && <TrialModal meta={meta} engine={eng} onClose={closePanel} />}
           {inGame && eng && meta && panel === 'expedition' && <ExpeditionModal meta={meta} engine={eng} onClose={closePanel} />}

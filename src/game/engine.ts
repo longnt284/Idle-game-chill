@@ -16,10 +16,14 @@ import {
   WEAPON_MERGE, WEAPON_REFINE_STEP, RARITY, nextWeaponOf, weaponById, weaponTypeDef,
   WTIER, WTIER_ORDER, wtierIdx, MAX_WTIER, rollWeaponTier,
   DUNGEON_MODES, dungeonModeDef, SHOP_ITEMS, shopEntryById, weaponSkinById,
+  ROLL_SKINS, ROLL_SHOP_SLOTS, ROLL_SHOP_WINDOW_H, ROLL_SHOP_REROLL_COST,
+  ROLL_SHOP_FREE_PER_DAY, ROLL_WEIGHT_TOTAL, rollSkinById,
+  SUMMON_SKINS, rollSkinRarity, skinBuffOf, SKIN_SUMMON_RATE,
+  SKIN_SUMMON_COST, SKIN_SUMMON_X10_COST, SKIN_SUMMON_X100_COST, SKIN_DUPE_REFUND,
 } from './data';
 import type {
   BossDef, CompanionDef, DungeonMode, ItemDef, Pos, Rarity, RuneId, ShopEntry, SkillId,
-  SkinDef, SkinSource, WeaponDef, WeaponTierId,
+  SkinBuff, SkinDef, SkinSource, WeaponDef, WeaponTierId,
 } from './data';
 import {
   DAILY_CALENDAR, DAILY_CYCLE_DAYS, REWARD_META, cycleKeyOf, dayKeyOf, daysLeftInCycle, prevDayKey,
@@ -69,22 +73,24 @@ export const VIEW_H = 540;
  * Đường chân tường; sàn nằm bên dưới và chia làm 3 làn có chiều sâu.
  * Toàn bộ đội hình nằm phía trên vùng HUD ở đáy màn hình (y ≳ 470).
  */
-const HORIZON = 356;
+const HORIZON = 344;
 /**
- * Ba hàng dàn trận tách hẳn nhau theo cả ba trục để nhìn là phân biệt được
- * ngay: chiều sâu (y), tỉ lệ (xa thì nhỏ) và vị trí ngang (hàng sau lùi hẳn
- * về trái). Trước đây ba hàng chỉ cách nhau 34px nên dính thành một khối.
+ * Ba hàng dàn trận CÁCH ĐỀU nhau đúng 56px một hàng, tỉ lệ giảm đều theo
+ * chiều sâu. Vì nhân vật nay quay mặt về phía người chơi nên đội hình đọc
+ * được như một tấm ảnh chụp cả đội: hàng nào cũng thấy mặt, không hàng nào
+ * bị hàng trước che.
  */
-const LANE_Y = [478, 416, 360];
-const LANE_SCALE = [1.26, 0.97, 0.75];
+const LANE_Y = [486, 430, 374];
+const LANE_SCALE = [1.1, 0.92, 0.76];
 /**
- * Điểm neo của từng hàng. Ba dải x được chọn để KHÔNG chồng lên nhau:
- * với tối đa LANE_CAP người mỗi hàng và khoảng cách LANE_GAP, hàng trước
- * chiếm 416–548, hàng giữa 268–400, hàng sau 120–252.
+ * Điểm neo (chỗ đứng của người ngoài cùng bên phải) của từng hàng.
+ * Ba hàng lệch nhau nửa bước chân: đầu người hàng sau rơi đúng vào KHE giữa
+ * hai người hàng trước, nên không ai bị che mặt dù ba hàng chồng lên nhau
+ * theo chiều ngang.
  */
-const LANE_ANCHOR = [548, 400, 252];
-/** Khoảng cách giữa hai người cùng hàng. */
-const LANE_GAP = 44;
+const LANE_ANCHOR = [548, 520, 492];
+/** Khoảng cách giữa hai người cùng hàng — hẹp dần theo chiều sâu. */
+const LANE_GAP = [62, 56, 50];
 /** Số người tối đa mỗi hàng — vượt quá thì dồn sang hàng còn chỗ. */
 const LANE_CAP = 4;
 /** Màu nhận diện của từng hàng, dùng cho vạch nền và huy hiệu trên giao diện. */
@@ -366,6 +372,66 @@ export interface ShopInfo {
   items: ShopRow[];
 }
 
+/** Một bộ trang phục trên Quầy Quay, hoặc một dòng trong bảng tỉ lệ. */
+export interface RollSkinRow {
+  id: string;
+  name: string;
+  desc: string;
+  rarity: Rarity;
+  /** Giá Ngọc. */
+  price: number;
+  /** Tỉ lệ xuất hiện trên quầy, 0..1. */
+  rate: number;
+  buff?: SkinBuff;
+  owned: boolean;
+  equipped: boolean;
+  affordable: boolean;
+}
+export interface RollShopInfo {
+  gems: number;
+  /** Giây còn lại tới lần tự thay hàng kế tiếp. */
+  secondsLeft: number;
+  windowHours: number;
+  /** Số lượt quay lại miễn phí còn lại trong ngày. */
+  freeLeft: number;
+  freePerDay: number;
+  rerollCost: number;
+  /** Số lần đã quay lại trong cửa sổ hiện tại. */
+  rerolls: number;
+  /** Các bộ đang bày bán. */
+  slots: RollSkinRow[];
+  /** Toàn bộ 10 bộ kèm tỉ lệ — bảng showcase. */
+  table: RollSkinRow[];
+}
+
+export interface SkinGachaResult {
+  id: string;
+  name: string;
+  rarity: Rarity;
+  isNew: boolean;
+  /** Ngọc hoàn lại khi trúng bộ đã có; 0 nếu là bộ mới. */
+  refund: number;
+  dupeText: string;
+}
+export interface SummonSkinRow {
+  id: string;
+  name: string;
+  desc: string;
+  rarity: Rarity;
+  buff?: SkinBuff;
+  owned: boolean;
+  equipped: boolean;
+  /** Tỉ lệ quay trúng đúng bộ này trong một lượt, 0..1. */
+  rate: number;
+}
+export interface SkinSummonInfo {
+  gems: number;
+  owned: number;
+  total: number;
+  costs: { x1: number; x10: number; x100: number };
+  rows: SummonSkinRow[];
+}
+
 export interface QuestRow {
   id: string;
   name: string;
@@ -559,6 +625,24 @@ export class GameIdle {
   private ownedShop = new Set<string>();
   /** Skin vũ khí đang khoác (`ws_*`), null = dùng chất liệu gốc theo bậc rèn. */
   private equippedWeaponSkin: string | null = null;
+
+  // ---- quầy quay trang phục ----
+  /**
+   * Cửa sổ 8 giờ hiện tại của quầy (số nguyên đếm từ mốc Unix). Quầy thay
+   * hàng khi con số này đổi, nên mọi người chơi trên thế giới cùng đổi hàng
+   * một lúc và không ai "canh" được thời điểm có lợi.
+   */
+  private rollWindow = -1;
+  /**
+   * Số lần đã quay lại TRONG cửa sổ hiện tại. Đây cũng là hạt giống phụ của
+   * bộ sinh ngẫu nhiên: nhờ vậy quầy dựng lại được y hệt sau khi tải lại trang
+   * (không ai bấm F5 để đổi hàng), mà bấm quay lại thì vẫn ra dàn khác.
+   */
+  private rollRerolls = 0;
+  /** Ngày đã dùng lượt quay miễn phí gần nhất. */
+  private rollFreeDay = '';
+  /** Số lượt miễn phí đã dùng trong ngày `rollFreeDay`. */
+  private rollFreeUsed = 0;
 
   // ---- độ khó Vực Vô Tận ----
   private dungeonMode: DungeonMode = 'normal';
@@ -838,7 +922,19 @@ export class GameIdle {
     b.hp = Math.min(b.hp, BAL.ITEM_HP_CAP);
     b.crit = Math.min(b.crit, BAL.ITEM_CRIT_CAP);
     b.aspd = Math.min(b.aspd, BAL.ITEM_ASPD_CAP);
+    // Buff của bộ trang phục ĐANG MẶC, cộng SAU trần vật phẩm: nó là một
+    // nguồn riêng và rất nhỏ, không có lý do gì để bị trần của vật phẩm nuốt
+    // mất. Chỉ bộ đang mặc mới tính — sưu tầm cả tủ cũng không cộng dồn.
+    const sb = this.skinBuff();
+    b.atk += sb.atk ?? 0;
+    b.hp += sb.hp ?? 0;
+    b.crit += sb.crit ?? 0;
+    b.aspd += sb.aspd ?? 0;
     return b;
+  }
+  /** Buff của bộ trang phục đang mặc (rỗng nếu bộ đó chỉ là diện mạo). */
+  private skinBuff(): SkinBuff {
+    return skinBuffOf(this.equippedSkin) ?? {};
   }
   private power(): number {
     let p = 0;
@@ -1053,7 +1149,7 @@ export class GameIdle {
       }
     }
     const n = laneCount[lane]++;
-    const homeX = LANE_ANCHOR[lane] - Math.min(n, LANE_CAP - 1) * LANE_GAP;
+    const homeX = LANE_ANCHOR[lane] - Math.min(n, LANE_CAP - 1) * LANE_GAP[lane];
     return {
       uid: o.uid, isKael: o.isKael, defId: o.defId, level: o.level,
       atk: o.atk, maxHp: o.maxHp, hp: o.maxHp, aspd: o.aspd, crit: clamp(o.crit, 0, BAL.CRIT_CAP),
@@ -2606,6 +2702,249 @@ export class GameIdle {
     this.pushMeta();
     return true;
   }
+
+  // ============ QUẦY QUAY TRANG PHỤC ============
+  /**
+   * Bộ sinh ngẫu nhiên TẤT ĐỊNH cho quầy.
+   * Dàn hàng phải suy ra được từ (cửa sổ 8 giờ, số lần đã quay lại) chứ không
+   * phải lưu lại: nhờ vậy tải lại trang không đổi hàng — nếu quầy chỉ dựa vào
+   * `Math.random()` thì F5 vài lần là ra bộ Thần Thoại, và cả hệ giá sập.
+   */
+  private rollRng(salt: number): number {
+    const n = Math.sin((this.rollWindow * 7919 + this.rollRerolls * 104729 + salt * 31) * 0.0001) * 43758.5453;
+    return n - Math.floor(n);
+  }
+
+  /** Dàn hàng hiện tại, suy ra từ cửa sổ + số lần quay lại. */
+  private rollShopIds(): string[] {
+    const out: string[] = [];
+    const pool = [...ROLL_SKINS];
+    for (let i = 0; i < ROLL_SHOP_SLOTS && pool.length > 0; i++) {
+      // Bốc theo trọng số, KHÔNG hoàn lại: quầy bốn ô không bao giờ bày trùng
+      // một bộ hai lần — thấy trùng là người chơi hiểu ngay quầy bị hỏng.
+      const total = pool.reduce((n, s) => n + s.weight, 0);
+      let r = this.rollRng(i * 13 + 5) * total;
+      let picked = pool.length - 1;
+      for (let k = 0; k < pool.length; k++) {
+        r -= pool[k].weight;
+        if (r <= 0) { picked = k; break; }
+      }
+      out.push(pool[picked].id);
+      pool.splice(picked, 1);
+    }
+    return out;
+  }
+
+  /** Cửa sổ 8 giờ hiện tại. */
+  private rollWindowNow(): number {
+    return Math.floor(Date.now() / (ROLL_SHOP_WINDOW_H * 3_600_000));
+  }
+
+  /**
+   * Đồng bộ quầy với đồng hồ. Gọi ở mọi lối vào (getMeta, mua, quay lại) nên
+   * quầy luôn đúng giờ kể cả khi người chơi mở tab suốt đêm.
+   */
+  private syncRollShop(): void {
+    const w = this.rollWindowNow();
+    if (w !== this.rollWindow) {
+      this.rollWindow = w;
+      // Đổi cửa sổ thì dàn hàng làm mới, và số lần quay lại về 0 — lượt quay
+      // đã mua ở cửa sổ trước không cộng dồn sang cửa sổ sau.
+      this.rollRerolls = 0;
+    }
+    const today = dayKeyOf();
+    if (this.rollFreeDay !== today) {
+      this.rollFreeDay = today;
+      this.rollFreeUsed = 0;
+    }
+  }
+
+  /** Số giây còn lại tới lần tự thay hàng kế tiếp. */
+  private rollShopLeft(): number {
+    const span = ROLL_SHOP_WINDOW_H * 3_600_000;
+    return Math.max(0, Math.ceil(((this.rollWindow + 1) * span - Date.now()) / 1000));
+  }
+
+  rollShopInfo(): RollShopInfo {
+    this.syncRollShop();
+    const ids = this.rollShopIds();
+    return {
+      gems: this.gems,
+      secondsLeft: this.rollShopLeft(),
+      windowHours: ROLL_SHOP_WINDOW_H,
+      freeLeft: Math.max(0, ROLL_SHOP_FREE_PER_DAY - this.rollFreeUsed),
+      freePerDay: ROLL_SHOP_FREE_PER_DAY,
+      rerollCost: ROLL_SHOP_REROLL_COST,
+      rerolls: this.rollRerolls,
+      slots: ids.map((id) => {
+        const d = rollSkinById(id);
+        return {
+          id,
+          name: d?.name ?? id,
+          desc: d?.desc ?? '',
+          rarity: d?.rarity ?? 'common',
+          price: d?.price ?? 0,
+          rate: d ? d.weight / ROLL_WEIGHT_TOTAL : 0,
+          buff: d?.buff,
+          owned: this.ownedSkins.includes(id),
+          equipped: this.equippedSkin === id,
+          affordable: this.gems >= (d?.price ?? 0),
+        };
+      }),
+      table: ROLL_SKINS.map((d) => ({
+        id: d.id,
+        name: d.name,
+        desc: d.desc,
+        rarity: d.rarity,
+        price: d.price,
+        rate: d.weight / ROLL_WEIGHT_TOTAL,
+        buff: d.buff,
+        owned: this.ownedSkins.includes(d.id),
+        equipped: this.equippedSkin === d.id,
+        affordable: this.gems >= d.price,
+      })),
+    };
+  }
+
+  /** Quay lại quầy: dùng lượt miễn phí trong ngày trước, hết mới trừ Ngọc. */
+  rerollSkinShop(): boolean {
+    this.syncRollShop();
+    const free = this.rollFreeUsed < ROLL_SHOP_FREE_PER_DAY;
+    if (!free) {
+      if (this.gems < ROLL_SHOP_REROLL_COST) {
+        this.toast(`Thiếu ${fmt(ROLL_SHOP_REROLL_COST - this.gems)} Ngọc để quay lại quầy`, '#ff5a6a');
+        sfx.warn();
+        return false;
+      }
+      this.gems -= ROLL_SHOP_REROLL_COST;
+    } else {
+      this.rollFreeUsed += 1;
+    }
+    this.rollRerolls += 1;
+    this.toast(free ? 'Quay lại quầy — lượt miễn phí hôm nay' : `Quay lại quầy — -${fmt(ROLL_SHOP_REROLL_COST)} Ngọc`, '#ff4fd8');
+    sfx.click();
+    this.save();
+    this.pushMeta();
+    return true;
+  }
+
+  /** Mua một bộ đang bày trên quầy. Chỉ mua được thứ ĐANG bày. */
+  buyRollSkin(id: string): boolean {
+    this.syncRollShop();
+    const def = rollSkinById(id);
+    if (!def) return false;
+    if (this.ownedSkins.includes(id)) { this.equipSkin(id); return false; }
+    if (!this.rollShopIds().includes(id)) {
+      this.toast(`${def.name} không còn trên quầy`, '#ff9a3c');
+      sfx.warn();
+      return false;
+    }
+    if (this.gems < def.price) {
+      this.toast(`Thiếu ${fmt(def.price - this.gems)} Ngọc`, '#ff5a6a');
+      sfx.warn();
+      return false;
+    }
+    this.gems -= def.price;
+    this.ownedSkins.push(id);
+    this.showBanner('QUẦY TRANG PHỤC', `${def.name} đã thuộc về anh`, def.look.aura, 3);
+    this.equipSkin(id);
+    this.checkAchievements();
+    this.save();
+    this.pushMeta();
+    return true;
+  }
+
+  // ============ ĐÀI TRIỆU HỒI TRANG PHỤC ============
+  private rollSkinOne(): SkinGachaResult {
+    const rarity = rollSkinRarity();
+    const tier = SUMMON_SKINS.filter((s) => s.rarity === rarity);
+    // Bậc đó hết bộ chưa sở hữu → vẫn quay trong bậc đó rồi trả về trùng, chứ
+    // KHÔNG hạ xuống bậc thấp hơn: hạ bậc sẽ làm tỉ lệ công bố sai sự thật.
+    const fresh = tier.filter((s) => !this.ownedSkins.includes(s.id));
+    const pickPool = fresh.length > 0 ? fresh : tier;
+    const s = pick(pickPool);
+    if (fresh.length > 0) {
+      this.ownedSkins.push(s.id);
+      return {
+        id: s.id, name: s.name, rarity, isNew: true,
+        refund: 0, dupeText: 'Trang phục mới cho Kael!',
+      };
+    }
+    const refund = SKIN_DUPE_REFUND[rarity];
+    this.addGems(refund);
+    return {
+      id: s.id, name: s.name, rarity, isNew: false,
+      refund, dupeText: `Đã có → hoàn ${fmt(refund)} Ngọc`,
+    };
+  }
+
+  /**
+   * Quay trang phục. Bảo hiểm mỗi nhóm 10 lượt chắc chắn có ≥1 Cực Hiếm —
+   * cùng luật với Đài Triệu Hồi đồng hành, để hai bể cho cảm giác như nhau.
+   */
+  skinGacha(times: 1 | 10 | 100): SkinGachaResult[] | null {
+    const cost = times === 1 ? SKIN_SUMMON_COST
+      : times === 10 ? SKIN_SUMMON_X10_COST : SKIN_SUMMON_X100_COST;
+    if (this.gems < cost) {
+      this.toast('Không đủ Ngọc Huyết Nguyệt!', '#ff5a6a');
+      sfx.warn();
+      return null;
+    }
+    this.gems -= cost;
+    const results: SkinGachaResult[] = [];
+    for (let i = 0; i < times; i++) results.push(this.rollSkinOne());
+    for (let g0 = 0; g0 + 10 <= times; g0 += 10) {
+      const slice = results.slice(g0, g0 + 10);
+      if (!slice.some((x) => rarityIdx(x.rarity) >= rarityIdx('epic'))) {
+        const tier = SUMMON_SKINS.filter((s) => s.rarity === 'epic');
+        const fresh = tier.filter((s) => !this.ownedSkins.includes(s.id));
+        const s = pick(fresh.length > 0 ? fresh : tier);
+        if (fresh.length > 0) {
+          this.ownedSkins.push(s.id);
+          results[g0 + 9] = {
+            id: s.id, name: s.name, rarity: 'epic', isNew: true, refund: 0,
+            dupeText: 'Trang phục mới cho Kael!',
+          };
+        } else {
+          const refund = SKIN_DUPE_REFUND.epic;
+          this.addGems(refund);
+          results[g0 + 9] = {
+            id: s.id, name: s.name, rarity: 'epic', isNew: false, refund,
+            dupeText: `Đã có → hoàn ${fmt(refund)} Ngọc`,
+          };
+        }
+      }
+    }
+    this.recomputeParty();
+    sfx.levelup();
+    this.checkAchievements();
+    this.save();
+    this.pushMeta();
+    return results;
+  }
+
+  /** Bảng tra cứu 30 bộ + tỉ lệ từng bậc, cho giao diện dựng showcase. */
+  skinSummonInfo(): SkinSummonInfo {
+    const owned = SUMMON_SKINS.filter((s) => this.ownedSkins.includes(s.id)).length;
+    return {
+      gems: this.gems,
+      owned,
+      total: SUMMON_SKINS.length,
+      costs: { x1: SKIN_SUMMON_COST, x10: SKIN_SUMMON_X10_COST, x100: SKIN_SUMMON_X100_COST },
+      rows: SUMMON_SKINS.map((s) => ({
+        id: s.id,
+        name: s.name,
+        desc: s.desc,
+        rarity: s.rarity,
+        buff: s.buff,
+        owned: this.ownedSkins.includes(s.id),
+        equipped: this.equippedSkin === s.id,
+        /** Tỉ lệ ra ĐÚNG bộ này = tỉ lệ bậc chia đều cho số bộ cùng bậc. */
+        rate: SKIN_SUMMON_RATE[s.rarity] / SUMMON_SKINS.filter((x) => x.rarity === s.rarity).length,
+      })),
+    };
+  }
+
   equipItem(id: string): void {
     if ((this.ownedItems[id] ?? 0) <= 0) return;
     if (this.equippedItems.includes(id)) {
@@ -3379,6 +3718,10 @@ export class GameIdle {
         },
         ownedShop: [...this.ownedShop],
         equippedWeaponSkin: this.equippedWeaponSkin,
+        rollShop: {
+          window: this.rollWindow, rerolls: this.rollRerolls,
+          freeDay: this.rollFreeDay, freeUsed: this.rollFreeUsed,
+        },
         dungeonMode: this.dungeonMode,
         evilCleared: this.evilCleared,
         quests: {
@@ -3474,6 +3817,20 @@ export class GameIdle {
     if (typeof d.equippedWeaponSkin === 'string' && this.ownedShop.has(d.equippedWeaponSkin)) {
       this.equippedWeaponSkin = d.equippedWeaponSkin;
     }
+    if (d.rollShop && typeof d.rollShop === 'object') {
+      const rs = d.rollShop as Record<string, unknown>;
+      if (typeof rs.window === 'number' && Number.isFinite(rs.window)) this.rollWindow = rs.window;
+      if (typeof rs.rerolls === 'number' && Number.isFinite(rs.rerolls)) {
+        this.rollRerolls = clamp(Math.round(rs.rerolls), 0, 1e6);
+      }
+      if (typeof rs.freeDay === 'string') this.rollFreeDay = rs.freeDay;
+      if (typeof rs.freeUsed === 'number' && Number.isFinite(rs.freeUsed)) {
+        this.rollFreeUsed = clamp(Math.round(rs.freeUsed), 0, ROLL_SHOP_FREE_PER_DAY);
+      }
+    }
+    // Đồng bộ ngay sau khi nạp: cửa sổ 8 giờ có thể đã trôi qua từ lâu trong
+    // lúc người chơi vắng mặt, và quầy phải đúng giờ ngay từ khung hình đầu.
+    this.syncRollShop();
     this.evilCleared = d.evilCleared === true;
     if (typeof d.dungeonMode === 'string' && DUNGEON_MODES.some((m) => m.id === d.dungeonMode)) {
       this.dungeonMode = d.dungeonMode as DungeonMode;
@@ -4442,8 +4799,9 @@ export class GameIdle {
   }
 
   /**
-   * Vạch nền của ba hàng dàn trận. Không có nó thì ba hàng chỉ khác nhau ở
-   * độ cao trên màn hình, người chơi khó nhận ra đội hình có chiều sâu.
+   * Vạch nền của ba hàng dàn trận — nay là một hàng ô pixel thưa dưới chân
+   * mỗi hàng thay vì đường ellipse mượt, để khớp với ngôn ngữ hình của cảnh.
+   * Không có nó thì ba hàng chỉ khác nhau ở độ cao trên màn hình.
    */
   private drawRankMarkers(): void {
     const ctx = this.ctx;
@@ -4452,26 +4810,23 @@ export class GameIdle {
     ctx.save();
     for (let lane = 2; lane >= 0; lane--) {
       if (counts[lane] === 0) continue;
-      const y = LANE_Y[lane];
-      const right = LANE_ANCHOR[lane] + 34;
-      const left = LANE_ANCHOR[lane] - (LANE_CAP - 1) * LANE_GAP - 34;
-      const pulse = 0.3 + 0.08 * Math.sin(this.globalT * 1.6 + lane);
-      const g = ctx.createLinearGradient(left, 0, right, 0);
-      g.addColorStop(0, alphaOf(LANE_TINT[lane], 0));
-      g.addColorStop(0.5, alphaOf(LANE_TINT[lane], pulse));
-      g.addColorStop(1, alphaOf(LANE_TINT[lane], 0));
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse((left + right) / 2, y + 3, (right - left) / 2, 8, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      // Nhãn đặt bên TRÁI dải: vùng đó luôn trống vì ba dải không chồng nhau.
-      ctx.globalAlpha = 0.5 - lane * 0.08;
+      const y = LANE_Y[lane] + 3;
+      const right = LANE_ANCHOR[lane] + 30;
+      const left = LANE_ANCHOR[lane] - (LANE_CAP - 1) * LANE_GAP[lane] - 30;
+      const pulse = 0.34 + 0.1 * (Math.sin(this.globalT * 1.6 + lane) > 0 ? 1 : 0);
+      const span = right - left;
       ctx.fillStyle = LANE_TINT[lane];
+      for (let x = left; x <= right; x += 8) {
+        // mờ dần về hai đầu dải, đậm nhất ở giữa
+        const k = 1 - Math.abs((x - left) / span - 0.5) * 2;
+        ctx.globalAlpha = pulse * k * 0.9;
+        ctx.fillRect(Math.round(x), y, 4, 2);
+      }
+      ctx.globalAlpha = 0.55 - lane * 0.08;
       ctx.font = '700 9px "Chakra Petch", sans-serif';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(LANE_LABEL[lane], left - 6, y + 3);
+      ctx.fillText(LANE_LABEL[lane], left - 6, y);
       ctx.globalAlpha = 1;
     }
     ctx.restore();

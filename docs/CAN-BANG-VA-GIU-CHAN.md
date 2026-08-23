@@ -53,6 +53,9 @@ rác trong engine nữa — chỉnh một chỗ là cả engine lẫn giao diệ
 
 ## A.1 Bảng đối chiếu
 
+> **Cập nhật:** bảng A.1 dưới đây là **lần cân bằng thứ nhất**. Một số con số
+> trong đó đã bị lần cân bằng thứ hai ghi đè — xem [Phần C](#phần-c--lần-cân-bằng-thứ-hai-nâng-độ-khó) ở cuối tài liệu.
+
 | Đề bài | Hằng số / vị trí thật | Cũ | Mới | Ghi chú |
 |---|---|---|---|---|
 | Kael base damage 15 → 5 | `BAL.KAEL_ATK0` | 95 | **32** | Giữ đúng tỉ lệ 1/3 của đề bài |
@@ -884,3 +887,88 @@ thì cả cơ chế vô hình.
 3. **Nâng số phiên bản bản lưu** (`v: 4` trong `save()`) mỗi khi đổi ý nghĩa
    một field cũ, và viết nhánh di trú trong `load()`. Bản lưu hỏng là cách
    nhanh nhất để mất một người chơi đã gắn bó.
+
+
+---
+
+# PHẦN C — Lần cân bằng thứ hai: nâng độ khó
+
+Lần này đi theo một hướng ngược với Phần A: Phần A hạ sức mạnh của Kael để đội
+hình có việc làm; Phần C **nâng sức mạnh của quái** để cả hai bên đều phải cố.
+Bù lại, đồng hành được buff và lần đầu tiên cộng chỉ số thẳng cho Kael.
+
+## C.1 Bảng đối chiếu
+
+| Yêu cầu | Hằng số / vị trí thật | Cũ | Mới |
+|---|---|---|---|
+| Giảm 25% máu Kael và đồng hành | `BAL.PARTY_HP_TRIM`, nhân ở `kaelHpValue()` và `rawCompanionStats()` | — | **×0.75** |
+| Buff sức mạnh quái +50% | `BAL.FOE_POWER_MUL`, nhân ở `foeHpBase()` và `foeAtkBase()` | — | **×1.5** |
+| Vực Vô Tận +100% mỗi tầng | `BAL.ENDLESS_RATE` | 1.55 | **2.0** |
+| Boss có kháng phép & kháng vật lý | `BAL.BOSS_PHYS_RES0` / `BOSS_MAGIC_RES0` / `BOSS_RES_PER_FLOOR` / `BOSS_RES_SPREAD` / `BOSS_RES_CAP` | — | **0.15 nền, +0.35%/tầng, lệch ±0.12, trần 0.55** |
+| Quái càng về sau càng đau | `BAL.FOE_LATE_ATK_PER_FLOOR` / `FOE_LATE_ATK_CAP` | — | **+1.2%/tầng, trần +250%** |
+| Quái càng về sau càng hồi máu | `BAL.FOE_REGEN_FLOOR` / `FOE_REGEN_PER_FLOOR` / `FOE_REGEN_CAP` / `BOSS_REGEN_MUL` | — | **từ tầng 20, +0.06%/s mỗi tầng, trần 3%/s, boss ×1.5** |
+| Mỗi boss một tuyệt kỹ riêng | `BOSS_ULTS` + trường `ult` của `BOSSES`, dispatch ở `bossSkill()` | 5 chiêu tra theo `kind` | **12 chiêu tra theo từng con** |
+| Giảm crit của Kael còn 40% | `BAL.KAEL_CRIT_CAP` (mới, tách khỏi `CRIT_CAP`) | 0.60 | **0.40** |
+| Tăng giá gacha đồng hành +100% | `GACHA_HIKE_3`, dùng ở `hikeComp()` | — | **×2** |
+| Buff đồng hành +20% | `BAL.COMPANION_BUFF` | — | **×1.2 Công và Máu** |
+| Đồng hành buff stat cho Kael | `BAL.BOND_*`, `bondOf()` | — | **tối đa +120% Công, +150% Máu** |
+| Bỏ mốc tua ×6 | `SPEEDS` trong `engine.ts` | `[1,2,3,4,6]` | **`[1,2,3,4]`** |
+| Thưởng off sau 8h giảm 50% | `BAL.OFFLINE_FULL_H` / `OFFLINE_LATE_RATE` | — | **8 giờ đầu tính trọn, phần sau ×0.5** |
+| Bù cho boss dày hơn | `BAL.BOSS_GOLD_MUL` | 12 (số cứng trong `killEnemy`) | **16** |
+
+## C.2 Những chỗ cố ý làm khác đề bài
+
+**Kháng của boss không phải một con số cố định.** Đặt kháng bằng nhau cho hai
+loại thì nó chỉ là "boss có thêm máu" viết vòng vo — nhân `BOSS_HP_MUL` lên là
+xong, không cần cơ chế mới. Cái làm cho kháng đáng có là `BOSS_RES_SPREAD`:
+mỗi con lệch về một phía, và **dấu của độ lệch lấy từ vị trí con boss trong
+bảng `BOSSES`** nên nó cố định — đánh lại cùng một boss thì cùng một điểm yếu.
+Nhờ vậy đội hình lai (vừa cận chiến vừa tầm xa) luôn qua được, còn đội dồn hết
+vào một kiểu sát thương sẽ gặp những con rất khó gặm. Thanh máu boss hiện thẳng
+hai con số kháng và tô xanh bên mềm hơn, nên đây là thông tin để ra quyết định
+chứ không phải một cái thuế giấu kín.
+
+**Quái hồi máu lấy mức cao hơn, không cộng dồn.** Luật Tái Sinh của Tháp
+(5%/giây) và nhánh hồi theo tầng chạy qua cùng một dòng `Math.max`. Cộng dồn
+thì một lượt Tháp ở tầng sâu sẽ có 8%/giây và không đội hình nào hạ nổi trong
+thời gian đồng hồ cho phép — mà Tháp vốn phải là phép thử có mốc cố định.
+
+**Tuyệt kỹ Hư Vô Chi Nhãn xoá theo máu HIỆN TẠI, nên không bao giờ tự tay hạ
+gục ai.** Một chiêu xoá theo máu tối đa mà rơi đúng lúc cả đội đang thấp máu
+là một cú xoá sổ không đọc trước được, và người chơi không học được gì từ nó.
+Xoá theo máu hiện tại thì nó dọn đường cho đòn kế tiếp — vẫn nguy hiểm, nhưng
+là thứ chống đỡ được.
+
+**Vết bỏng của Liệt Hoả làm mới thời gian thay vì cộng dồn.** Cộng dồn thì hai
+lần tung chiêu là xoá sổ cả đội, và giá trị của việc sống sót qua lần thứ nhất
+bằng không.
+
+**Bỏ ×6 là điều kiện để hệ tuyệt kỹ boss hoạt động.** Vạch báo trước dài 0.8
+giây thời gian trận; ở ×6 nó trôi qua trong 0.13 giây thật — nhanh hơn cả thời
+gian phản xạ. Giữ ×6 thì toàn bộ Phần C.1 dòng "mỗi boss một tuyệt kỹ" biến
+thành sát thương ngẫu nhiên không đọc được. ×4 cho 0.2 giây, vẫn gắt nhưng đọc
+được, và vẫn đủ nhanh để cày.
+
+**Giá gacha chỉ tăng ở cửa đồng hành.** Lò rèn vũ khí và Triệu Hồi Trang Phục
+giữ nguyên giá: chúng không được buff gì trong lần này, nên đắt lên theo là
+phạt người chơi cho một thứ không xảy ra.
+
+## C.3 Kết quả đo
+
+| Trục | Thay đổi thực tế |
+|---|---|
+| Máu quái mọi tầng | ×1.50 |
+| Sát thương quái | ×1.50 (tầng 1) → ×3.28 (tầng 100) |
+| Máu Kael | ×0.75, bù lại +tối đa 150% từ Liên Kết Đồng Hành |
+| Máu đồng hành | ×0.90 (0.75 × 1.2) |
+| Công đồng hành | ×1.20 |
+| Công Kael | +tối đa 120% từ Liên Kết Đồng Hành |
+| Kháng boss | 15% (tầng 1) → 50% (tầng 101), lệch ±12% giữa hai loại |
+| Vực Vô Tận tầng 5 | ×8.9 → **×32** so với tầng 100 |
+| Thưởng off 16 giờ | 100% → **75%** |
+| Thưởng off 24 giờ | 100% → **67%** |
+
+Đội hình đủ 50 đồng hành bậc Cực Hiếm cho Liên Kết ở mức +107% Công / +129%
+Máu, tức phần Kael mất vì `PARTY_HP_TRIM` được trả lại nhiều hơn — nhưng chỉ
+khi người chơi thật sự đi gom đồng hành. Ai chỉ nuôi Kael sẽ thấy game khó hẳn
+lên, và đó đúng là hướng đổi mong muốn.

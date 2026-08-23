@@ -73,6 +73,9 @@ thấy lưng và không đếm nổi đội hình.
 | **Quầy Quay Trang Phục** | `ROLL_SKINS` trong `data.ts` | 10 bộ, quầy bày `ROLL_SHOP_SLOTS` ô và **tự thay hàng mỗi 8 giờ**. Mỗi ngày 1 lượt quay lại miễn phí, sau đó tốn `ROLL_SHOP_REROLL_COST` Ngọc. `weight` là cơ hội XUẤT HIỆN, `price` là giá MUA — hai trục ngược chiều nhau nên bộ đẹp vừa hiếm gặp vừa đắt. Dàn hàng suy ra tất định từ (cửa sổ, số lần quay lại) nên tải lại trang không đổi hàng. |
 | **Triệu Hồi Trang Phục** | `SUMMON_SKINS` trong `data.ts` | Bể riêng 30 bộ (5 Thần Thoại + 6 Huyền Thoại + 7 Cực Hiếm + 6 Hiếm + 6 Thường), quay ×1/×10/×100, giá đúng **×5 giá rèn vũ khí** (`SKIN_GACHA_MUL`). Mỗi 10 lượt bảo hiểm ≥1 Cực Hiếm; trùng thì hoàn Ngọc theo `SKIN_DUPE_REFUND`. |
 | **Buff trang phục** | `SkinBuff`, `skinBuffOf` | Chỉ bộ **đang mặc** mới tính, và cộng cho toàn đội. Cộng SAU trần vật phẩm trong `itemBonus()` để trần của vật phẩm không nuốt mất. Cố ý rất nhỏ — trang phục là thứ để khoe, không thay được việc cày. |
+| **Tuyệt kỹ boss** | `BOSS_ULTS` + trường `ult` của `BOSSES` trong `data.ts` | Mỗi con boss có **một** chiêu riêng trong 12 chiêu, chia ba nhóm: sát thương thẳng, khống chế, bào mòn. Chiêu tra theo `e.ult` chứ không theo `e.kind`, nên hai con cùng dáng vẫn đánh khác nhau. Vạch báo trước dưới chân boss đổi màu theo chiêu, và tên chiêu hiện trên biểu ngữ lẫn thanh máu boss. |
+| **Kháng của boss** | `BAL.BOSS_*_RES*` | Boss (và chỉ boss) giảm sát thương theo hai đường: `phys` chặn đòn cận chiến, `magic` chặn đòn tầm xa. Cả hai lớn dần theo tầng, và `BOSS_RES_SPREAD` đẩy từng con lệch về một phía **cố định theo vị trí trong bảng `BOSSES`** — nên đánh lại cùng một boss thì cùng một điểm yếu, và đội hình lai luôn qua được. |
+| **Liên Kết Đồng Hành** | `BAL.BOND_*`, `bondOf()` trong `engine.ts` | Mỗi đồng hành cộng %Công/%Máu thẳng cho Kael theo bậc hiếm. Người trên sân tính trọn, đội tiếp viện tính `BOND_RESERVE_W` (25%). Có trần cứng, nếu không thì 72 đồng hành nuốt mọi hệ khác. Khác với **Liên Kết** ở trên: cái kia buff cả đội theo môn phái, cái này buff riêng Kael theo số lượng. |
 | **Thành tựu** | `CATS` trong `achievements.ts` | 500 mốc = 26 chỉ số × bảng ngưỡng, thưởng Ngọc theo bậc. `checkAchievements()` quét toàn bộ mỗi 2 giây thay vì rải kiểm tra vào từng điểm cộng — rẻ, và không thể treo mốc. |
 
 Những bất biến của các hệ thống trên, phá là hỏng thiết kế:
@@ -96,10 +99,23 @@ Những bất biến của các hệ thống trên, phá là hỏng thiết kế
 7. `Mảnh Linh Hồn` tỉ lệ với **số Huyết Ấn vừa nhận**, không phải số lần
    Thăng Hoa. Trả theo số lần thì cách chơi tối ưu là Thăng Hoa liên tục ở
    tầng 25 và toàn bộ động lực đi sâu biến mất.
+8. Kháng của boss và Xé Giáp trừ **một chỗ duy nhất**, trong
+   `applyEnemyDamage()`. Trừ ở từng điểm gọi thì đòn lan, tuyệt kỹ và đòn
+   xuyên sẽ bỏ sót, và boss lại mềm hơn quái thường trước đúng những chiêu
+   mạnh nhất.
+9. Quái hồi máu **lấy mức cao hơn** giữa nhánh theo tầng và luật Tái Sinh của
+   Tháp, không cộng dồn. Cộng dồn thì một lượt tháp ở tầng sâu là không thể
+   hạ nổi.
+10. Suy yếu do tuyệt kỹ boss (`teamNoHealT`, `teamWeakenT`, `burnT`) bị xoá
+    trong `startFloor()`. Để nó đi theo sang tầng sau là phạt người chơi cho
+    một trận họ đã thắng.
 
-Sát thương chủ yếu đến từ Kael: đồng hành chỉ còn `BAL.COMPANION_POWER` (25%)
-sức mạnh gốc, bù lại chỉ số nền của Kael cao hơn nhiều và còn được nhân thêm
-bởi Tiến Hoá, Ngọc Huyết và vũ khí.
+Sát thương chia đôi giữa Kael và đội hình: đồng hành giữ
+`BAL.COMPANION_POWER × BAL.COMPANION_BUFF` (60% × 1.2 = 72%) sức mạnh gốc, còn
+Kael được nhân thêm bởi Tiến Hoá, Ngọc Huyết và vũ khí. Ngoài việc đứng đánh
+cạnh anh, đồng hành còn **cộng thẳng chỉ số cho Kael** qua Liên Kết Đồng Hành
+(`BAL.BOND_*`) — nên gom đồng hành là một đường tăng sức mạnh cho chính Kael,
+không chỉ là thêm quân.
 
 ## Nguyên tắc cân bằng
 

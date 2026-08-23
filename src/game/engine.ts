@@ -20,9 +20,10 @@ import {
   ROLL_SHOP_FREE_PER_DAY, ROLL_WEIGHT_TOTAL, rollSkinById,
   SUMMON_SKINS, rollSkinRarity, skinBuffOf, SKIN_SUMMON_RATE,
   SKIN_SUMMON_COST, SKIN_SUMMON_X10_COST, SKIN_SUMMON_X100_COST, SKIN_DUPE_REFUND,
+  bossUltOf,
 } from './data';
 import type {
-  BossDef, CompanionDef, DungeonMode, ItemDef, Pos, Rarity, RuneId, ShopEntry, SkillId,
+  BossDef, BossUltId, CompanionDef, DungeonMode, ItemDef, Pos, Rarity, RuneId, ShopEntry, SkillId,
   SkinBuff, SkinDef, SkinSource, WeaponDef, WeaponTierId,
 } from './data';
 import {
@@ -106,7 +107,13 @@ const ENGAGE_X = CLASH_X + 150;
 /** …và không bao giờ rời vị trí quá xa, để đội hình không bị vỡ. */
 const MAX_ADVANCE = 130;
 
-export const SPEEDS = [1, 2, 3, 4, 6];
+/**
+ * Mốc tua nhanh. Mốc ×6 đã bị bỏ: ở đó vạch báo trước của boss (0.8 giây trận
+ * → 0.13 giây thật) trôi qua trước khi mắt kịp bắt, nên toàn bộ hệ tuyệt kỹ
+ * boss mới trở thành thứ không đọc được — mà đọc được vạch đó chính là phần
+ * kỹ năng duy nhất người chơi có trong trận. ×4 vẫn đủ nhanh để cày.
+ */
+export const SPEEDS = [1, 2, 3, 4];
 const SAVE_KEY = 'huyet-kiem-ca-idle-v3';
 const LEGACY_SAVE_KEY = 'huyet-kiem-ca-idle-v2';
 
@@ -131,6 +138,8 @@ export interface HeroUnit {
   x: number; homeX: number; y: number; scale: number; vx: number;
   atkCd: number; hitCount: number; dead: boolean; respawnT: number;
   hurtT: number; frozenT: number;
+  /** Vết bỏng của tuyệt kỹ Liệt Hoả — còn giây nào thì còn mất máu giây đó. */
+  burnT: number; burnDps: number;
   act: AnimState['action']; actT: number; actDur: number; hitFired: boolean;
   anim: AnimState;
   look: ChibiLook;
@@ -144,6 +153,12 @@ export interface Enemy {
   x: number; y: number; lane: number; scale: number; vx: number;
   stunT: number; hurtT: number; dead: boolean; tint: string; eye: string;
   skillCd: number; telegraph: number; telegraphKind: string;
+  /** Kháng vật lý / kháng phép — chỉ boss mới khác 0. */
+  physRes: number; magicRes: number;
+  /** Máu tự hồi mỗi giây, tính theo tỉ lệ máu tối đa. */
+  regenPs: number;
+  /** Tuyệt kỹ của con boss này và thời gian còn lại của trạng thái Nhật Thực. */
+  ult: BossUltId | null; ultName: string; ultColor: string; ultBuffT: number;
   act: AnimState['action']; actT: number; actDur: number; hitFired: boolean;
   anim: AnimState; knock: number;
 }
@@ -170,7 +185,12 @@ export interface EndStats { kills: number; gold: number; playTime: number }
 export interface CompanionSlot { id: string; name: string; rarity: Rarity; level: number; power: number; pos: Pos; hpPct: number }
 export interface OwnedItem { id: string; name: string; count: number }
 export interface OfflineReport {
-  seconds: number; gold: number; gems: number;
+  seconds: number;
+  /** Số giây thật sự được tính thưởng — nhỏ hơn `seconds` khi đã vượt `fullH`. */
+  effSeconds: number;
+  /** Số giờ đầu được tính trọn tỉ lệ; sau mốc này mỗi giây chỉ còn tính nửa. */
+  fullH: number;
+  gold: number; gems: number;
   /** Số quái mà đoàn quân hạ được trong lúc vắng mặt. */
   kills: number;
   /** Trần ngoại tuyến đang áp dụng (giờ) — đổi theo Di Tích nên phải báo kèm. */
@@ -181,6 +201,12 @@ export interface BannerState { main: string; sub: string; color: string; t: numb
 export interface HudState {
   floor: number; wave: number; inBoss: boolean; bossName: string;
   bossHp: number; bossMaxHp: number; bossHpPct: number;
+  /** Tuyệt kỹ riêng của con boss đang đánh — tên, mô tả và màu vạch báo trước. */
+  bossUltName: string; bossUltDesc: string; bossUltColor: string;
+  /** Kháng vật lý / kháng phép của boss, dạng tỉ lệ (0.32 = giảm 32% sát thương). */
+  bossPhysRes: number; bossMagicRes: number;
+  /** Boss đang bật Nhật Thực — kháng và tốc đánh đang cao hơn bình thường. */
+  bossEnraged: boolean;
   gold: number; gems: number; power: number; floorName: string; zoneName: string;
   combo: number; comboPct: number; rage: number; enemiesLeft: number;
 }
@@ -480,6 +506,15 @@ export interface AchInfo {
   stats: Record<AchStatId, number>;
   claimedIds: string[];
 }
+/** Liên Kết Đồng Hành — phần Công/Máu đội hình cộng thẳng cho Kael. */
+export interface BondInfo {
+  /** Tỉ lệ đang cộng (0.42 = +42%). */
+  atk: number; hp: number;
+  /** Trần của từng loại. */
+  atkCap: number; hpCap: number;
+  /** Số đồng hành đang đứng trên sân và số đang ở đội tiếp viện. */
+  fielded: number; reserve: number;
+}
 export interface MetaInfo {
   gold: number; gems: number; kaelLevel: number; kaelXp: number; kaelXpNext: number;
   kaelUpgradeCost: number; kaelAtk: number; kaelHp: number;
@@ -518,6 +553,8 @@ export interface MetaInfo {
   /** Số ô Phái Đoàn đã xong và đang chờ nhận. */
   expeditionReady: number;
   relicReady: boolean;
+  /** Liên Kết Đồng Hành — hiện ở bảng Ngọc Khảm cạnh chỉ số của Kael. */
+  bond: BondInfo;
 }
 export type EngineEvent =
   | { type: 'story'; chapter: number }
@@ -723,6 +760,19 @@ export class GameIdle {
   private partyAtkAura = 1;
   private partyGoldAura = 1;
   private partyGemAura = 1;
+  /**
+   * Liên Kết Đồng Hành — phần Công/Máu mà đội hình cộng THẲNG cho Kael.
+   * Tính lại trong `recomputeParty()` **trước** khi dựng Kael, vì hai hàm
+   * `kaelAtkValue`/`kaelHpValue` đọc thẳng vào đây; nếu tính sau thì Kael của
+   * khung hình này vẫn dùng số của khung hình trước.
+   */
+  private bond = { atk: 0, hp: 0 };
+
+  // ---- suy yếu do tuyệt kỹ boss (đơn vị: giây) ----
+  /** Ôn Dịch — chặn mọi nguồn hồi máu của đội. */
+  private teamNoHealT = 0;
+  /** Xé Giáp — đội mất một phần sát thương. */
+  private teamWeakenT = 0;
 
   // ---- chiến đấu ----
   private combo = 0;
@@ -753,6 +803,8 @@ export class GameIdle {
   private qualityHold = 0;
   private hudCache: HudState = {
     floor: 0, wave: 1, inBoss: false, bossName: '', bossHp: 0, bossMaxHp: 0, bossHpPct: 0,
+    bossUltName: '', bossUltDesc: '', bossUltColor: '#ff3b52',
+    bossPhysRes: 0, bossMagicRes: 0, bossEnraged: false,
     gold: 0, gems: 0, power: 0, floorName: FLOOR_NAMES[0], zoneName: zoneOf(0).name,
     combo: 0, comboPct: 0, rage: 0, enemiesLeft: 0,
   };
@@ -871,16 +923,75 @@ export class GameIdle {
     // không được ăn theo tầng người chơi đang đứng hay độ khó đang chọn.
     const t = this.trial ? trialById(this.trial.id) : undefined;
     if (t) return BAL.FOE_HP0 * Math.pow(BAL.FOE_HP_RATE, this.trialFoeGw(t) - 1) * t.power;
-    return BAL.FOE_HP0 * Math.pow(BAL.FOE_HP_RATE, this.gw() - 1) * this.endlessMul() * this.modeFoeMul();
+    return BAL.FOE_HP0 * Math.pow(BAL.FOE_HP_RATE, this.gw() - 1)
+      * this.endlessMul() * this.modeFoeMul() * BAL.FOE_POWER_MUL;
+  }
+  /**
+   * Phần sát thương cộng dồn tuyến tính theo tầng.
+   * Tách khỏi `foeAtkBase()` vì Tháp Thử Thách **không** được ăn nhánh này:
+   * tháp là phép thử có mốc cố định, gắn thêm bậc thang theo tầng người chơi
+   * đang đứng thì cùng một thử thách lại khó khác nhau với mỗi người.
+   */
+  private foeLateAtkMul(): number {
+    return 1 + Math.min(BAL.FOE_LATE_ATK_CAP, this.floor * BAL.FOE_LATE_ATK_PER_FLOOR);
   }
   private foeAtkBase(): number {
     const t = this.trial ? trialById(this.trial.id) : undefined;
     if (t) return BAL.FOE_ATK0 * Math.pow(BAL.FOE_ATK_RATE, this.trialFoeGw(t) - 1) * Math.pow(t.power, 0.75);
     return BAL.FOE_ATK0 * Math.pow(BAL.FOE_ATK_RATE, this.gw() - 1)
-      * Math.pow(this.endlessMul(), 0.75) * this.modeFoeMul();
+      * Math.pow(this.endlessMul(), 0.75) * this.modeFoeMul()
+      * BAL.FOE_POWER_MUL * this.foeLateAtkMul();
+  }
+  /**
+   * Máu quái tự hồi mỗi giây (tỉ lệ máu tối đa). 0 cho tới `FOE_REGEN_FLOOR`,
+   * sau đó tăng dần theo tầng và chạm trần. Trong Tháp thì luật `regen` của
+   * chính lượt tháp đó quyết định, nên ở đây trả 0.
+   */
+  private foeRegenPs(boss: boolean): number {
+    if (this.trial) return 0;
+    const over = this.floor - BAL.FOE_REGEN_FLOOR;
+    if (over <= 0) return 0;
+    const base = Math.min(BAL.FOE_REGEN_CAP, over * BAL.FOE_REGEN_PER_FLOOR);
+    return base * (boss ? BAL.BOSS_REGEN_MUL : 1);
   }
   /** Hệ số nhân vĩnh viễn từ Thăng Hoa. */
   private sealMul(): number { return 1 + this.seals * BAL.SEAL_BONUS; }
+
+  /**
+   * Kháng vật lý / kháng phép của một con boss ở tầng hiện tại.
+   *
+   * Hai con số khởi điểm bằng nhau rồi tách ra bằng `BOSS_RES_SPREAD`, và
+   * **dấu của độ lệch lấy từ chính con boss** (vị trí trong bảng `BOSSES`),
+   * nên nó cố định theo từng con chứ không quay số lại mỗi lần gặp: đánh lại
+   * cùng một boss thì cùng một điểm yếu, và người chơi học được điều đó.
+   * Con chẵn mềm với đòn cận chiến, con lẻ mềm với đòn tầm xa.
+   */
+  private bossRes(def: BossDef): { phys: number; magic: number } {
+    const idx = BOSSES.indexOf(def);
+    // Trong Tháp thì mốc quy đổi là `refFloor` của chính lượt tháp, không phải
+    // tầng người chơi đang đứng: tháp phải khó như nhau với mọi người, còn
+    // dùng tầng hiện tại thì ai đi sâu hơn lại gặp một cái tháp khác.
+    const t = this.trial ? trialById(this.trial.id) : undefined;
+    const ref = t ? t.refFloor : this.floor;
+    const base = BAL.BOSS_RES_PER_FLOOR * ref;
+    const spread = (idx % 2 === 0 ? -1 : 1) * BAL.BOSS_RES_SPREAD;
+    return {
+      phys: clamp(BAL.BOSS_PHYS_RES0 + base + spread, 0, BAL.BOSS_RES_CAP),
+      magic: clamp(BAL.BOSS_MAGIC_RES0 + base - spread, 0, BAL.BOSS_RES_CAP),
+    };
+  }
+  /**
+   * Hệ số sát thương còn lại sau khi trừ kháng.
+   * Nguồn sát thương quyết định loại kháng: đơn vị đánh tầm xa (`ranged`) là
+   * đòn phép, cận chiến là đòn vật lý. Kael luôn cận chiến. Sát thương không
+   * có chủ (`null` — phản đòn, hiệu ứng môi trường) không bị kháng chặn, nếu
+   * không thì Gai Góc thành vô dụng trước mọi con boss.
+   */
+  private foeResist(e: Enemy, src: HeroUnit | null): number {
+    if (!e.boss || !src) return 1;
+    const res = (src.ranged ? e.magicRes : e.physRes) + (e.ultBuffT > 0 ? BAL.BOSS_ULT_RES : 0);
+    return 1 - clamp(res, 0, BAL.BOSS_RES_CAP);
+  }
 
   // ---------- tra cứu nhanh cho Di Tích / Tháp / Phái Đoàn ----------
   relicLevel(id: RelicId): number { return this.relicLv[id] ?? 0; }
@@ -890,6 +1001,16 @@ export class GameIdle {
   }
   /** Trần thưởng ngoại tuyến, mở rộng bằng Di Tích `restT`. */
   offlineCapH(): number { return BAL.OFFLINE_CAP_H + this.relicLevel('restT') * 2; }
+  /**
+   * Số giây vắng mặt được TÍNH thưởng, sau khi cắt phần vượt mốc 8 giờ đi một
+   * nửa. Tách khỏi số giây vắng mặt thật vì bảng tổng kết vẫn phải hiện đúng
+   * người chơi đã đi bao lâu — nếu hiện con số đã cắt thì đồng hồ trông như bị
+   * sai, và không ai hiểu vì sao thưởng lại ít.
+   */
+  private offlineEffSeconds(sec: number): number {
+    const full = Math.min(sec, BAL.OFFLINE_FULL_H * 3600);
+    return full + Math.max(0, sec - full) * BAL.OFFLINE_LATE_RATE;
+  }
   private trialHasRule(r: TrialRule): boolean {
     return this.trial !== null && this.trial.rules.includes(r);
   }
@@ -1019,21 +1140,24 @@ export class GameIdle {
   private kaelAtkValue(bonus = this.itemBonus()): number {
     return BAL.KAEL_ATK0 * Math.pow(BAL.LEVEL_POWER, this.kaelLevel - 1)
       * this.evoMul() * (1 + this.runeBonus('atk'))
-      * this.weaponMul() * (1 + bonus.atk) * this.partyAtkAura * this.sealMul();
+      * this.weaponMul() * (1 + bonus.atk) * this.partyAtkAura * this.sealMul()
+      * (1 + this.bond.atk);
   }
   private kaelHpValue(bonus = this.itemBonus()): number {
     return BAL.KAEL_HP0 * Math.pow(BAL.LEVEL_HP, this.kaelLevel - 1)
       * (1 + this.runeBonus('hp')) * (1 + bonus.hp) * Math.sqrt(this.sealMul())
-      * this.hpTeamMul();
+      * this.hpTeamMul() * (1 + this.bond.hp) * BAL.PARTY_HP_TRIM;
   }
   private kaelAspd(bonus = this.itemBonus()): number {
     return Math.min(2.6, (1.12 + this.kaelLevel * 0.003)
       * (1 + bonus.aspd + this.runeBonus('aspd') + this.synergy.aspd) * this.weaponAspdMul());
   }
   private kaelCrit(bonus = this.itemBonus()): number {
+    // Trần riêng của Kael (40%) thấp hơn trần của đồng hành (60%) — xem ghi
+    // chú ở `BAL.KAEL_CRIT_CAP`.
     return clamp(
       0.08 + bonus.crit + this.runeBonus('crit') + this.weaponCritAdd() + this.synergy.crit,
-      0, BAL.CRIT_CAP,
+      0, BAL.KAEL_CRIT_CAP,
     );
   }
   /**
@@ -1072,6 +1196,11 @@ export class GameIdle {
     const syn = resolveSynergies(fielded);
     this.synergy = syn.effect;
     this.synergyActive = syn.active;
+
+    // Liên Kết Đồng Hành: mỗi người cộng Công/Máu cho Kael theo bậc hiếm.
+    // Người trên sân tính trọn, người ở đội tiếp viện tính một phần — sưu tầm
+    // đủ 50 đồng hành vẫn có giá, mà 12 chỗ trên sân vẫn là chỗ đáng tranh.
+    this.bond = this.bondOf(cands, fieldCap);
 
     // Hào quang toàn đội: buff công, vàng, ngọc (có trần để không tăng vô hạn).
     let atkAura = 1, goldAura = 1, gemAura = 1;
@@ -1131,6 +1260,33 @@ export class GameIdle {
     this.heroes = newHeroes;
   }
 
+  /**
+   * Trọng số Liên Kết của một đồng hành: bậc hiếm càng cao càng đáng.
+   * Thường ×1 · Hiếm ×1.5 · Cực Hiếm ×2 · Huyền Thoại ×2.5 · Thần Thoại ×3.
+   */
+  private bondWeight(c: CompanionDef): number {
+    return 1 + rarityIdx(c.rarity) * BAL.BOND_RARITY_STEP;
+  }
+  private bondOf(cands: CompanionDef[], fieldCap: number): { atk: number; hp: number } {
+    let w = 0;
+    cands.forEach((c, i) => {
+      w += this.bondWeight(c) * (i < fieldCap ? 1 : BAL.BOND_RESERVE_W);
+    });
+    return {
+      atk: Math.min(BAL.BOND_ATK_CAP, w * BAL.BOND_ATK_PER),
+      hp: Math.min(BAL.BOND_HP_CAP, w * BAL.BOND_HP_PER),
+    };
+  }
+  /** Ảnh chụp Liên Kết cho giao diện — engine tính một lần, UI chỉ đọc. */
+  bondInfo(): BondInfo {
+    return {
+      atk: this.bond.atk, hp: this.bond.hp,
+      atkCap: BAL.BOND_ATK_CAP, hpCap: BAL.BOND_HP_CAP,
+      fielded: this.heroes.filter((h) => !h.isKael).length,
+      reserve: this.legionCount,
+    };
+  }
+
   private makeHero(
     o: {
       uid: string; isKael: boolean; defId: string; level: number; atk: number; maxHp: number;
@@ -1152,11 +1308,12 @@ export class GameIdle {
     const homeX = LANE_ANCHOR[lane] - Math.min(n, LANE_CAP - 1) * LANE_GAP[lane];
     return {
       uid: o.uid, isKael: o.isKael, defId: o.defId, level: o.level,
-      atk: o.atk, maxHp: o.maxHp, hp: o.maxHp, aspd: o.aspd, crit: clamp(o.crit, 0, BAL.CRIT_CAP),
+      atk: o.atk, maxHp: o.maxHp, hp: o.maxHp, aspd: o.aspd,
+      crit: clamp(o.crit, 0, o.isKael ? BAL.KAEL_CRIT_CAP : BAL.CRIT_CAP),
       ranged: o.ranged, pos: o.pos, lane,
       x: homeX, homeX, y: LANE_Y[lane], scale: LANE_SCALE[lane] * (o.isKael ? 1.14 : 1), vx: 0,
       atkCd: rand(0.1, 0.7), hitCount: 0, dead: false, respawnT: 0,
-      hurtT: 0, frozenT: 0,
+      hurtT: 0, frozenT: 0, burnT: 0, burnDps: 0,
       act: 'idle', actT: 0, actDur: 0, hitFired: false,
       anim: makeAnim(o.slot * 1.37 + 0.3),
       look: o.look, skills: o.skills, def: o.def,
@@ -1175,9 +1332,11 @@ export class GameIdle {
     return {
       level,
       atk: c.atkBase * g * rarAtk * this.weaponMulParty()
-        * (1 + bonus.atk) * this.partyAtkAura * this.sealMul() * BAL.COMPANION_POWER,
-      hp: c.hpBase * gh * rarHp * (1 + bonus.hp) * Math.sqrt(this.sealMul()) * BAL.COMPANION_POWER
-        * this.hpTeamMul(),
+        * (1 + bonus.atk) * this.partyAtkAura * this.sealMul()
+        * BAL.COMPANION_POWER * BAL.COMPANION_BUFF,
+      hp: c.hpBase * gh * rarHp * (1 + bonus.hp) * Math.sqrt(this.sealMul())
+        * BAL.COMPANION_POWER * BAL.COMPANION_BUFF
+        * this.hpTeamMul() * BAL.PARTY_HP_TRIM,
       aspd: c.atkSpd * (1 + bonus.aspd + this.synergy.aspd) * (c.skill.id === 'flurry' ? 1.2 : 1),
       crit: clamp(
         c.crit + bonus.crit + this.synergy.crit
@@ -1981,6 +2140,10 @@ export class GameIdle {
     this.enemies = [];
     this.projs = [];
     this.bossActive = false;
+    // Suy yếu do boss không được đi theo sang tầng sau: con boss gây ra nó đã
+    // chết rồi, giữ lại thì người chơi bị phạt cho một trận đã thắng.
+    this.teamNoHealT = 0; this.teamWeakenT = 0;
+    for (const h of this.heroes) { h.burnT = 0; h.burnDps = 0; h.frozenT = 0; }
     if (heal) {
       for (const h of this.heroes) { h.hp = h.maxHp; h.dead = false; h.respawnT = 0; h.x = h.homeX; }
     }
@@ -2000,7 +2163,10 @@ export class GameIdle {
     const isBoss = isLast && hasBossOnFloor(this.floor);
     if (isBoss) {
       this.bossActive = true;
-      this.showBanner('BOSS XUẤT HIỆN', this.bossDef().name, '#ff3b52', 2.6);
+      // Nêu luôn tên tuyệt kỹ trên biểu ngữ: người chơi biết phải đề phòng gì
+      // ngay từ giây đầu chứ không phải đợi ăn đủ một lần mới học được.
+      const bd = this.bossDef();
+      this.showBanner('BOSS XUẤT HIỆN', `${bd.name} · ⚡ ${bd.ultName}`, '#ff3b52', 2.6);
       sfx.roar();
       this.shake = Math.max(this.shake, 10);
       this.flash = 0.5; this.flashColor = '#ff3b52';
@@ -2031,10 +2197,19 @@ export class GameIdle {
     const hp = this.foeHpBase() * (FOE_HP_MUL[k] ?? 1) * (boss ? BAL.BOSS_HP_MUL : 1);
     // Luật Bầy Đàn dựng ba boss cùng lúc — dồn hết vào làn 0 thì chúng chồng lên nhau.
     const ln = boss && !this.trial ? 0 : lane;
+    const bd: BossDef | null = boss ? this.bossDef() : null;
+    const res = bd ? this.bossRes(bd) : { phys: 0, magic: 0 };
+    const ultDef = bd ? bossUltOf(bd) : null;
     this.enemies.push({
       uid: this.uid++, kind: k, boss,
       hp, maxHp: hp,
       atk: this.foeAtkBase() * (FOE_ATK_MUL[k] ?? 1) * (boss ? BAL.BOSS_ATK_MUL : 1),
+      physRes: res.phys, magicRes: res.magic,
+      regenPs: this.foeRegenPs(boss),
+      ult: bd ? bd.ult : null,
+      ultName: bd ? bd.ultName : '',
+      ultColor: ultDef ? ultDef.color : '#ff3b52',
+      ultBuffT: 0,
       atkCd: rand(0.9, 1.6),
       x: VIEW_W + rand(70, 150) + (boss ? 160 : 0),
       y: LANE_Y[ln], lane: ln,
@@ -2139,12 +2314,17 @@ export class GameIdle {
     e: Enemy, dmg: number, color: string, crit: boolean, killer: HeroUnit | null,
   ): void {
     if (e.dead || dmg <= 0) return;
-    e.hp -= dmg;
+    // Kháng của boss và Xé Giáp của boss trừ vào đây — một chỗ duy nhất, nên
+    // mọi đường sát thương (đánh thường, phép, tuyệt kỹ, đòn lan) đều ăn đủ.
+    const real = dmg * this.foeResist(e, killer)
+      * (this.teamWeakenT > 0 ? 1 - BAL.TEAM_WEAKEN : 1);
+    if (real <= 0) return;
+    e.hp -= real;
     e.hurtT = 0.2;
     e.knock = Math.min(14, e.knock + (crit ? 9 : 4) / Math.max(0.5, e.scale));
     if (e.act !== 'attack' && e.act !== 'dead') { e.act = 'hurt'; e.actT = 0; e.actDur = 0.24; }
     this.pushText(
-      fmt(dmg), e.x + rand(-14, 14), e.y - 96 * e.scale,
+      fmt(real), e.x + rand(-14, 14), e.y - 96 * e.scale,
       color, crit ? 25 : 15, crit,
     );
     this.burst(e.x, e.y - 56 * e.scale, crit ? 12 : 5, crit ? '#ffd23c' : '#ff6a52', 'spark');
@@ -2159,7 +2339,9 @@ export class GameIdle {
   }
 
   private healLowest(amount: number): void {
-    if (this.trialHasRule('noHeal')) return;
+    // Ôn Dịch của boss chặn hồi máu đúng như luật Tuyệt Dược của Tháp — gộp
+    // hai điều kiện ở đây để không có đường hồi máu nào lọt qua.
+    if (this.trialHasRule('noHeal') || this.teamNoHealT > 0) return;
     const hurt = this.heroes
       .filter((a) => !a.dead && a.hp < a.maxHp)
       .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
@@ -2186,7 +2368,7 @@ export class GameIdle {
     this.comboMilestone();
     this.addRage(3.5);
 
-    const gold = Math.round(this.goldPerKill() * (e.boss ? 12 : 1));
+    const gold = Math.round(this.goldPerKill() * (e.boss ? BAL.BOSS_GOLD_MUL : 1));
     this.addGold(gold);
     this.burst(e.x, e.y - 56 * e.scale, e.boss ? 46 : 14, '#ffd23c', 'spark');
     this.burst(e.x, e.y - 56 * e.scale, e.boss ? 28 : 9, '#ff6a4a', 'ember');
@@ -2468,48 +2650,165 @@ export class GameIdle {
     if (tgt.hp <= 0) this.heroDown(tgt);
   }
 
+  /**
+   * Tuyệt kỹ của boss.
+   *
+   * Trước đây hàm này tra theo `e.kind` nên cả 37 con boss chỉ dùng chung năm
+   * chiêu. Nay nó tra theo `e.ult` — thứ gắn vào **từng con** trong bảng
+   * `BOSSES` — nên mỗi con boss là một bài toán riêng, và vạch báo trước dưới
+   * chân boss đổi màu theo chiêu để người chơi đọc được sắp có gì.
+   *
+   * Mọi con số sát thương ở đây nhân với `e.atk`, nên chiêu tự lớn theo tầng.
+   */
   private bossSkill(e: Enemy): void {
     const targets = this.heroes.filter((h) => !h.dead);
     if (targets.length === 0) return;
     sfx.spike();
-    if (e.kind === 'queen') {
-      for (let i = 0; i < 3; i++) {
-        const tgt = pick(targets);
-        this.projs.push({
-          x: e.x - 40, y: e.y - 130 * e.scale, tx: tgt.x, ty: tgt.y - 50, target: 0, speed: 430,
-          dmg: e.atk * 0.7, kind: 'acid', t: -i * 0.22, pierce: 0, splash: 0, crit: 0,
-          ally: false, ownerSkill: null, ownerUid: '', spin: 0,
-        });
+    const color = e.ultColor;
+    this.pushText(e.ultName.toUpperCase(), e.x - 60, e.y - 190 * e.scale, color, 19, true);
+
+    switch (e.ult) {
+      // ---- sát thương thẳng ----
+      case 'quake': {
+        const front = targets.filter((h) => h.pos === 'front');
+        for (const t of (front.length > 0 ? front : targets)) {
+          this.hitHero(t, e.atk * 2.4, null, color);
+          t.frozenT = Math.max(t.frozenT, 0.6);
+        }
+        this.shake = Math.max(this.shake, 18);
+        this.ring(e.x - 90, e.y - 10, 120, color);
+        this.burst(e.x - 90, e.y - 16, 24, '#c8c0b0', 'smoke');
+        break;
       }
-      sfx.shoot();
-    } else if (e.kind === 'lich') {
-      for (let i = 0; i < 3; i++) {
-        const tgt = pick(targets);
-        this.projs.push({
-          x: e.x - 40, y: e.y - 120 * e.scale, tx: tgt.x, ty: tgt.y - 50, target: 0, speed: 510,
-          dmg: e.atk * 0.55, kind: 'bolt', t: -i * 0.18, pierce: 0, splash: 0, crit: 0,
-          ally: false, ownerSkill: null, ownerUid: '', spin: 0,
-        });
+      case 'judgment': {
+        // Nhắm người ĐANG khoẻ nhất: đòn này phạt việc dồn hết hồi máu vào
+        // một mục tiêu, và ép người chơi phải rải máu ra cả đội.
+        const tgt = [...targets].sort((a, b) => b.hp - a.hp)[0];
+        this.hitHero(tgt, e.atk * 3.6, null, color);
+        this.ring(tgt.x, tgt.y - 60, 70, color);
+        this.burst(tgt.x, tgt.y - 70, 22, color, 'spark');
+        this.flash = 0.35; this.flashColor = color;
+        break;
       }
-      const freezeTgt = pick(targets);
-      freezeTgt.frozenT = 0.9;
-      this.burst(freezeTgt.x, freezeTgt.y - 60, 12, '#8cdcff', 'ice');
-      sfx.shoot();
-    } else if (e.kind === 'demon') {
-      for (const t of targets) this.hitHero(t, e.atk * 0.45, null, '#ff6a5a');
-      this.burst(VIEW_W / 2, LANE_Y[0] - 40, 30, '#ff5a4a', 'ember');
-      this.shake = Math.max(this.shake, 12);
-      this.flash = 0.4; this.flashColor = '#ff3b52';
-      sfx.beam();
-    } else {
-      const front = targets.filter((h) => h.pos === 'front');
-      for (const t of (front.length > 0 ? front : targets)) {
-        this.hitHero(t, e.atk * 1.5, null, '#ff5a6a');
+      case 'meteorrain': {
+        for (let i = 0; i < 5; i++) {
+          const tgt = pick(targets);
+          this.projs.push({
+            x: tgt.x + rand(-50, 50), y: -80, tx: tgt.x, ty: tgt.y - 40, target: 0, speed: 620,
+            dmg: e.atk * 0.8, kind: 'meteor', t: -i * 0.16, pierce: 0, splash: 0, crit: 0,
+            ally: false, ownerSkill: null, ownerUid: '', spin: 0,
+          });
+        }
+        this.shake = Math.max(this.shake, 10);
+        sfx.shoot();
+        break;
       }
-      this.shake = Math.max(this.shake, 14);
-      this.burst(e.x - 90, e.y - 16, 18, '#c8c0b0', 'smoke');
-      this.ring(e.x - 90, e.y - 10, 90, '#ff8a5a');
-      sfx.spike();
+      case 'inferno': {
+        for (const t of targets) {
+          this.hitHero(t, e.atk * 0.7, null, color);
+          // Vết bỏng chồng lên nhau thì hai lần tung chiêu là xoá sổ cả đội,
+          // nên nó LÀM MỚI thời gian và lấy mức cao hơn, không cộng dồn.
+          t.burnT = BAL.BURN_T;
+          t.burnDps = Math.max(t.burnDps, e.atk * BAL.BURN_DPS);
+        }
+        this.burst(VIEW_W / 2, LANE_Y[0] - 40, 34, color, 'ember');
+        this.flash = 0.4; this.flashColor = color;
+        sfx.beam();
+        break;
+      }
+
+      // ---- khống chế ----
+      case 'soulchain': {
+        const picked = [...targets].sort(() => Math.random() - 0.5).slice(0, 3);
+        for (const t of picked) {
+          this.hitHero(t, e.atk * 1.1, null, color);
+          t.frozenT = Math.max(t.frozenT, 1.6);
+          this.ring(t.x, t.y - 50, 44, color);
+        }
+        sfx.beam();
+        break;
+      }
+      case 'frostgrave': {
+        for (const t of targets) {
+          this.hitHero(t, e.atk * 0.4, null, color);
+          t.frozenT = Math.max(t.frozenT, 0.9);
+          this.burst(t.x, t.y - 60, 10, color, 'ice');
+        }
+        this.flash = 0.3; this.flashColor = color;
+        break;
+      }
+      case 'swarm': {
+        // Gọi thêm quân giữa trận boss. Chỉ xếp vào hàng chờ chứ không dựng
+        // thẳng, để luật trần 8 con đang sống của vòng lặp spawn vẫn giữ.
+        const kinds = MONSTER_BY_ZONE[this.zoneIdx()];
+        for (let i = 0; i < 3; i++) {
+          this.spawnQueue.push({ kind: pick(kinds), delay: 0.2 + i * 0.3, lane: i % 3 });
+        }
+        this.burst(VIEW_W - 90, LANE_Y[1] - 40, 26, color, 'smoke');
+        sfx.roar();
+        break;
+      }
+
+      // ---- bào mòn ----
+      case 'bloodrite': {
+        let drained = 0;
+        for (const t of targets) {
+          const d = e.atk * 0.6;
+          drained += d;
+          this.hitHero(t, d, null, color);
+        }
+        // Trần 15% máu tối đa mỗi lần hút: không có trần thì đội đông người
+        // lại càng nuôi boss béo, và đội hình đông trở thành điểm yếu.
+        const heal = Math.min(e.maxHp * 0.15, drained * 0.25);
+        e.hp = Math.min(e.maxHp, e.hp + heal);
+        this.pushText(`+${fmt(heal)}`, e.x, e.y - 130 * e.scale, '#3fe0b0', 16, true);
+        this.burst(e.x, e.y - 70 * e.scale, 20, color, 'ember');
+        break;
+      }
+      case 'plague': {
+        this.teamNoHealT = Math.max(this.teamNoHealT, BAL.TEAM_NOHEAL_T);
+        for (const t of targets) this.hitHero(t, e.atk * 0.5, null, color);
+        this.toast('☠ Mọi nguồn hồi máu bị chặn!', color);
+        this.burst(VIEW_W / 2, LANE_Y[1] - 40, 30, color, 'smoke');
+        break;
+      }
+      case 'voidgaze': {
+        // Xoá theo máu HIỆN TẠI nên không bao giờ tự tay hạ gục ai — nó chỉ
+        // dọn đường cho đòn kế tiếp. Giáp và Bì Thạch không cản được.
+        for (const t of targets) {
+          const d = t.hp * 0.22;
+          t.hp -= d;
+          t.hurtT = 0.3;
+          this.pushText(`-${fmt(d)}`, t.x, t.y - 110, color, 13, false);
+          this.burst(t.x, t.y - 60, 6, color, 'spark');
+        }
+        this.addRage(2);
+        this.flash = 0.45; this.flashColor = color;
+        sfx.beam();
+        break;
+      }
+      case 'rend': {
+        this.teamWeakenT = Math.max(this.teamWeakenT, BAL.TEAM_WEAKEN_T);
+        const front = targets.filter((h) => h.pos === 'front');
+        for (const t of (front.length > 0 ? front : targets)) this.hitHero(t, e.atk * 0.6, null, color);
+        this.toast(`⚔ Đội mất ${Math.round(BAL.TEAM_WEAKEN * 100)}% sát thương!`, color);
+        break;
+      }
+      case 'eclipse': {
+        e.ultBuffT = BAL.BOSS_ULT_BUFF_T;
+        for (const t of targets) this.hitHero(t, e.atk * 0.5, null, color);
+        this.toast('🌑 Boss tăng kháng và tốc đánh!', color);
+        this.ring(e.x - 60, e.y - 10, 140, color);
+        this.flash = 0.35; this.flashColor = color;
+        sfx.roar();
+        break;
+      }
+      default: {
+        // Không con boss nào nên rơi vào đây; giữ nhánh này để một bảng
+        // `BOSSES` bị sửa thiếu vẫn ra đòn thay vì đứng im.
+        for (const t of targets) this.hitHero(t, e.atk * 0.8, null, color);
+        break;
+      }
     }
     e.act = 'attack'; e.actT = 0; e.actDur = 0.6; e.hitFired = true;
   }
@@ -4057,11 +4356,15 @@ export class GameIdle {
       if (sec > 120) {
         // Ước lượng bằng nhịp farm chủ động (~1.4 quái/giây) nhân hệ số ngoại tuyến.
         this.recomputeParty();
-        const kills = Math.round(1.4 * BAL.OFFLINE_RATE * sec);
-        const gold = Math.round(this.goldPerKill() * 1.4 * BAL.OFFLINE_RATE * sec);
-        const gems = Math.round(BAL.GEM_CHANCE * this.partyGemAura * 1.4 * BAL.OFFLINE_RATE * sec
+        const eff = this.offlineEffSeconds(sec);
+        const kills = Math.round(1.4 * BAL.OFFLINE_RATE * eff);
+        const gold = Math.round(this.goldPerKill() * 1.4 * BAL.OFFLINE_RATE * eff);
+        const gems = Math.round(BAL.GEM_CHANCE * this.partyGemAura * 1.4 * BAL.OFFLINE_RATE * eff
           * (2 + this.gw() * 0.4) * this.sealMul() * this.modeRewardMul() * 0.5);
-        this.pendingOffline = { seconds: sec, gold, gems, kills, capH: this.offlineCapH() };
+        this.pendingOffline = {
+          seconds: sec, effSeconds: eff, gold, gems, kills,
+          capH: this.offlineCapH(), fullH: BAL.OFFLINE_FULL_H,
+        };
         this.onEvent({ type: 'offline', report: this.pendingOffline });
       }
     }
@@ -4161,6 +4464,7 @@ export class GameIdle {
       title: this.titleInfo(),
       floor: this.floor, wave: this.wave, kills: this.kills, playTime: this.playTime,
       bestFloor: this.bestFloor,
+      bond: this.bondInfo(),
       speed: SPEEDS[this.speedIdx], muted: getMuted(), paused: this.paused, farmMode: this.farmMode,
       seals: this.seals, sealsPending: this.sealsPending(), sealMul: this.sealMul(),
       canPrestige: this.canPrestige(),
@@ -4343,6 +4647,11 @@ export class GameIdle {
       }
     }
 
+    // Suy yếu do tuyệt kỹ boss đếm ngược bằng thời gian TRẬN, nên tua nhanh
+    // không rút ngắn được chúng.
+    if (this.teamNoHealT > 0) this.teamNoHealT -= dt;
+    if (this.teamWeakenT > 0) this.teamWeakenT -= dt;
+
     this.updateEnemies(dt);
     this.updateHeroes(dt);
     this.updateProjectiles(dt);
@@ -4355,7 +4664,7 @@ export class GameIdle {
     // ---- Tháp Thử Thách: đồng hồ và điều kiện thua ----
     if (this.trial) {
       // Đếm bằng thời gian TRẬN chứ không phải thời gian thực: nếu không thì
-      // chỉnh tốc độ ×6 sẽ biến mọi thử thách thành trò đùa.
+      // chỉnh tốc độ tua nhanh sẽ biến mọi thử thách thành trò đùa.
       this.trial.left -= dt;
       if (this.trial.left <= 0) { this.trialFail('Hết giờ'); return; }
       if (this.heroes.length > 0 && this.heroes.every((h) => h.dead)) {
@@ -4421,10 +4730,13 @@ export class GameIdle {
         if (e.actT >= e.actDur && e.act !== 'dead') { e.act = 'idle'; e.vx = 0; }
       }
       if (e.dead) { e.vx = 0; continue; }
-      // Luật Tái Sinh của Tháp: quái hồi 5% máu tối đa mỗi giây. Đây là bộ
-      // lọc sát thương — đội nào không đủ DPS thì không bao giờ hạ nổi.
-      if (this.trialHasRule('regen') && e.hp < e.maxHp) {
-        e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.05 * dt);
+      if (e.ultBuffT > 0) e.ultBuffT -= dt;
+      // Quái tự hồi máu: luật Tái Sinh của Tháp (5%/giây) và nhánh hồi theo
+      // tầng của mạch thường LẤY MỨC CAO HƠN chứ không cộng dồn — chồng hai
+      // nguồn lên nhau thì một lượt tháp ở tầng sâu là không thể hạ nổi.
+      const regen = Math.max(e.regenPs, this.trialHasRule('regen') ? 0.05 : 0);
+      if (regen > 0 && e.hp < e.maxHp) {
+        e.hp = Math.min(e.maxHp, e.hp + e.maxHp * regen * dt);
       }
       if (e.hurtT > 0) e.hurtT -= dt;
       if (e.knock > 0) {
@@ -4455,7 +4767,9 @@ export class GameIdle {
       if (!inRange) continue;
       e.atkCd -= dt;
       if (e.atkCd <= 0 && e.act === 'idle') {
-        e.atkCd = (e.boss ? 1.8 : 1.6) / (this.trialHasRule('swift') ? 1.5 : 1);
+        e.atkCd = (e.boss ? 1.8 : 1.6)
+          / (this.trialHasRule('swift') ? 1.5 : 1)
+          / (e.ultBuffT > 0 ? BAL.BOSS_ULT_HASTE : 1);
         e.act = 'attack'; e.actT = 0; e.actDur = e.boss ? 0.85 : 0.68; e.hitFired = false;
       }
       if (e.boss) {
@@ -4468,7 +4782,9 @@ export class GameIdle {
             e.skillCd = rand(6.5, 9);
             e.telegraph = BAL.BOSS_TELEGRAPH;
             e.telegraphKind = e.kind;
-            this.toast('⚠ Boss đang tụ lực!', '#ff9a3c');
+            // Gọi thẳng TÊN chiêu: vạch báo trước chỉ đáng đọc khi nó nói
+            // được sắp có gì, chứ "boss đang tụ lực" thì lần nào cũng như lần nào.
+            this.toast(`⚠ ${e.ultName}!`, e.ultColor);
             sfx.warn();
           }
         }
@@ -4526,9 +4842,20 @@ export class GameIdle {
       }
 
       if (h.hurtT > 0) h.hurtT -= dt;
+      // Vết bỏng của Liệt Hoả đốt kể cả khi đang bị đóng băng — nó phải tính
+      // TRƯỚC nhánh `frozenT` bên dưới, vì nhánh đó thoát sớm khỏi vòng lặp.
+      if (h.burnT > 0) {
+        h.burnT -= dt;
+        const tick = h.burnDps * dt;
+        h.hp -= tick;
+        if (Math.random() < dt * 6) this.burst(h.x, h.y - 60, 2, '#ff5a1e', 'ember');
+        if (h.burnT <= 0) h.burnDps = 0;
+        if (h.hp <= 0) { this.heroDown(h); return; }
+      }
       if (h.frozenT > 0) { h.frozenT -= dt; h.vx = 0; return; }
-      // hồi máu tự nhiên — luật Tuyệt Dược của Tháp chặn mọi nguồn hồi
-      if (!this.trialHasRule('noHeal')) {
+      // hồi máu tự nhiên — luật Tuyệt Dược của Tháp và Ôn Dịch của boss đều
+      // chặn mọi nguồn hồi
+      if (!this.trialHasRule('noHeal') && this.teamNoHealT <= 0) {
         h.hp = Math.min(h.maxHp, h.hp + h.maxHp * BAL.REGEN_PS * dt);
       }
 
@@ -4662,7 +4989,10 @@ export class GameIdle {
 
       // ---- chạm đích ----
       const owner = pr.ally ? this.ownerOf(pr.ownerUid) : null;
-      if (pr.kind === 'meteor') {
+      // Nhánh thiên thạch phải hỏi `pr.ally` TRƯỚC: tuyệt kỹ Mưa Vẫn Thạch của
+      // boss cũng dùng kiểu `meteor`, và nếu rơi vào nhánh này nó sẽ nổ vào
+      // chính đám quái của boss thay vì vào đội hình người chơi.
+      if (pr.kind === 'meteor' && pr.ally) {
         this.burst(pr.x, LANE_Y[0] - 20, 30, '#ff9a3c', 'ember');
         this.burst(pr.x, LANE_Y[0] - 20, 16, '#ffd23c', 'spark');
         this.ring(pr.x, LANE_Y[0] - 26, pr.splash, '#ff9a3c');
@@ -4705,8 +5035,15 @@ export class GameIdle {
           const tgtHero = victims.reduce((a, b) =>
             Math.abs(a.x - pr.tx) < Math.abs(b.x - pr.tx) ? a : b);
           this.hitHero(tgtHero, pr.dmg * rand(0.9, 1.1), null,
-            pr.kind === 'acid' ? '#8dff5a' : '#c48aff');
-          sfx.splat();
+            pr.kind === 'acid' ? '#8dff5a' : pr.kind === 'meteor' ? '#ff9a3c' : '#c48aff');
+          if (pr.kind === 'meteor') {
+            // Thiên thạch của boss nổ ra lửa và rung màn hình như của phe ta —
+            // cùng một hình ảnh cho cùng một loại đòn, chỉ khác chiều bay.
+            this.burst(pr.x, tgtHero.y - 20, 22, '#ff9a3c', 'ember');
+            this.ring(pr.x, tgtHero.y - 26, 70, '#ff9a3c');
+            this.shake = Math.max(this.shake, 8);
+            sfx.crit();
+          } else sfx.splat();
         }
       }
       pr.t = 999;
@@ -4728,11 +5065,21 @@ export class GameIdle {
 
   private refreshHud(): void {
     const boss = this.enemies.find((e) => e.boss && !e.dead);
+    // Chỉ tra định nghĩa boss khi tầng này THẬT SỰ có boss: `bossDef()` luôn
+    // trả về một con nên hỏi bừa sẽ dựng lên thanh máu của một con không có mặt.
+    const bd = hasBossOnFloor(this.floor) || this.trial ? this.bossDef() : null;
+    const ult = bd ? bossUltOf(bd) : null;
     this.hudCache = {
       floor: this.floor, wave: this.wave + 1, inBoss: this.bossActive,
-      bossName: hasBossOnFloor(this.floor) ? this.bossDef().name : '',
+      bossName: bd ? bd.name : '',
       bossHp: boss ? boss.hp : 0, bossMaxHp: boss ? boss.maxHp : 0,
       bossHpPct: boss ? clamp(boss.hp / boss.maxHp, 0, 1) : 0,
+      bossUltName: bd ? bd.ultName : '',
+      bossUltDesc: ult ? ult.desc : '',
+      bossUltColor: ult ? ult.color : '#ff3b52',
+      bossPhysRes: boss ? boss.physRes : 0,
+      bossMagicRes: boss ? boss.magicRes : 0,
+      bossEnraged: boss ? boss.ultBuffT > 0 : false,
       gold: this.gold, gems: this.gems, power: this.power(),
       floorName: floorNameOf(this.floor), zoneName: zoneOf(this.floor).name,
       combo: this.combo, comboPct: clamp(this.comboT / BAL.COMBO_WINDOW, 0, 1),
@@ -4872,12 +5219,14 @@ export class GameIdle {
       const p = 1 - e.telegraph / BAL.BOSS_TELEGRAPH;
       ctx.save();
       ctx.globalAlpha = 0.35 + 0.3 * Math.sin(this.globalT * 22);
-      ctx.strokeStyle = '#ff3b52';
+      // Vạch đổi màu theo tuyệt kỹ sắp tung: người chơi nhận ra chiêu bằng
+      // màu trước cả khi kịp đọc dòng chữ cảnh báo.
+      ctx.strokeStyle = e.ultColor;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.ellipse(e.x - 60, e.y + 4, 150 * p, 34 * p, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,59,82,0.14)';
+      ctx.fillStyle = alphaOf(e.ultColor, 0.14);
       ctx.fill();
       ctx.restore();
     }

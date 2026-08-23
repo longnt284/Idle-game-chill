@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type {
-  AchStatId, ChibiLook, CompanionStats, DungeonMode, GachaResult, MetaInfo, OfflineReport, Pos,
+  AchStatId, BondInfo, ChibiLook, CompanionStats, DungeonMode, GachaResult, MetaInfo,
+  OfflineReport, Pos,
   Rarity, RuneId, ShopRow, QuestRow, WeaponDef,
   RelicRow, TrialRow, BadgeRow, ExpeditionRow, ActiveSynergy,
   RollSkinRow, SkinGachaResult, SummonSkinRow,
@@ -339,6 +340,9 @@ function ResourceRail({ meta }: { meta: MetaInfo }): React.JSX.Element {
 
 function BossBar({ meta }: { meta: MetaInfo }): React.JSX.Element {
   const h = meta.hud;
+  // Bên nào kháng cao hơn thì bên đó là điểm CỨNG — đánh dấu điểm mềm để
+  // người chơi biết nên đổi sang đội hình cận chiến hay tầm xa.
+  const softPhys = h.bossPhysRes < h.bossMagicRes;
   return (
     <div className="absolute top-3 left-1/2 -translate-x-1/2 w-[420px] anim-fade-up">
       <div className="hk-glass hk-cut-md px-4 py-2" style={{ borderColor: 'rgba(255,59,82,0.55)' }}>
@@ -357,6 +361,26 @@ function BossBar({ meta }: { meta: MetaInfo }): React.JSX.Element {
             style={{ background: 'repeating-linear-gradient(90deg, transparent 0 24px, rgba(0,0,0,.35) 24px 25px)' }}
           />
         </div>
+        <div className="flex items-center justify-between gap-3 mt-1.5">
+          <span className="font-ui text-[9px] truncate" style={{ color: h.bossUltColor }}>
+            ⚡ {h.bossUltName}
+            {h.bossEnraged && <b className="text-[#b14bff]"> · ĐANG CUỒNG NỘ</b>}
+          </span>
+          <span className="font-ui text-[9px] shrink-0 text-[var(--color-bone-faint)]">
+            <b style={{ color: softPhys ? '#7dff5a' : '#ff9a3c' }}>
+              Vật lý {Math.round(h.bossPhysRes * 100)}%
+            </b>
+            {' · '}
+            <b style={{ color: softPhys ? '#ff9a3c' : '#7dff5a' }}>
+              Phép {Math.round(h.bossMagicRes * 100)}%
+            </b>
+          </span>
+        </div>
+        {h.bossUltDesc !== '' && (
+          <div className="font-body text-[9px] text-[var(--color-bone-faint)] leading-snug mt-0.5">
+            {h.bossUltDesc}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -2137,8 +2161,58 @@ function RuneTab({ meta, engine, bulk, setBulk }: {
       <div className="grid grid-cols-4 gap-2 mt-3 pt-2.5" style={{ borderTop: '1px solid var(--color-line)' }}>
         <Stat label="CÔNG KAEL" value={fmt(meta.kaelAtk)} color="#ff8a5a" />
         <Stat label="MÁU KAEL" value={fmt(meta.kaelHp)} color="#3fe0b0" />
-        <Stat label="CHÍ MẠNG" value={`${Math.round(meta.kaelCrit * 100)}%`} color="#ffd23c" />
+        <Stat
+          label="CHÍ MẠNG"
+          value={`${Math.round(meta.kaelCrit * 100)}%`}
+          color={meta.kaelCrit >= BAL.KAEL_CRIT_CAP ? '#ff9a3c' : '#ffd23c'}
+        />
         <Stat label="TỐC ĐÁNH" value={meta.kaelAspd.toFixed(2)} color="#8cdcff" />
+      </div>
+      <div className="font-ui text-[9px] text-[var(--color-bone-faint)] mt-1 text-center">
+        Trần chí mạng của Kael là {Math.round(BAL.KAEL_CRIT_CAP * 100)}% — vượt mốc này thì
+        {' '}Ngọc Tử Huyệt không cộng thêm được nữa, hãy dồn sang Ngọc Trí Mạng.
+      </div>
+      <BondRow bond={meta.bond} />
+    </div>
+  );
+}
+
+/**
+ * Liên Kết Đồng Hành — phần Công/Máu mà đội hình cộng thẳng cho Kael.
+ * Đặt ngay dưới chỉ số của Kael vì đây là nguồn sức mạnh duy nhất của anh mà
+ * người chơi không mua được bằng Ngọc: muốn nó lớn thì phải đi gom đồng hành.
+ */
+function BondRow({ bond }: { bond: BondInfo }): React.JSX.Element {
+  const atkFull = bond.atk >= bond.atkCap - 1e-6;
+  const hpFull = bond.hp >= bond.hpCap - 1e-6;
+  return (
+    <div
+      className="hk-cut-sm p-2.5 mt-2.5"
+      style={{ background: 'rgba(255,79,216,.08)', border: '1px solid #ff4fd844' }}
+    >
+      <div className="flex items-center justify-between">
+        <div className="font-display text-[12px] leading-none text-[#ff4fd8]">LIÊN KẾT ĐỒNG HÀNH</div>
+        <div className="font-ui text-[9px] text-[var(--color-bone-faint)]">
+          {bond.fielded} trên sân · {bond.reserve} tiếp viện
+        </div>
+      </div>
+      <div className="font-body text-[10px] text-[var(--color-bone-dim)] mt-1 leading-snug">
+        Mỗi đồng hành cộng thẳng chỉ số cho Kael — bậc càng hiếm cộng càng nhiều.
+        Người ở đội tiếp viện vẫn tính, nhưng chỉ bằng {Math.round(BAL.BOND_RESERVE_W * 100)}%.
+      </div>
+      <div className="grid grid-cols-2 gap-2 mt-2">
+        <div className="num text-[13px]" style={{ color: atkFull ? '#ff9a3c' : '#ff8a5a' }}>
+          +{Math.round(bond.atk * 100)}% Công
+          <span className="font-ui text-[9px] text-[var(--color-bone-faint)]">
+            {' '}/ {Math.round(bond.atkCap * 100)}%{atkFull ? ' · TỐI ĐA' : ''}
+          </span>
+        </div>
+        <div className="num text-[13px]" style={{ color: hpFull ? '#ff9a3c' : '#3fe0b0' }}>
+          +{Math.round(bond.hp * 100)}% Máu
+          <span className="font-ui text-[9px] text-[var(--color-bone-faint)]">
+            {' '}/ {Math.round(bond.hpCap * 100)}%{hpFull ? ' · TỐI ĐA' : ''}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -2466,6 +2540,11 @@ export function OfflineModal({ report, onClose }: { report: OfflineReport; onClo
   const h = Math.floor(report.seconds / 3600);
   const m = Math.floor((report.seconds % 3600) / 60);
   const capped = report.seconds >= report.capH * 3600 - 60;
+  // Vắng mặt quá `fullH` giờ thì phần dôi ra chỉ tính nửa — hiện cả con số
+  // thật lẫn con số quy đổi, nếu không thì thưởng trông như bị tính sai.
+  const halved = report.effSeconds < report.seconds - 60;
+  const effH = Math.floor(report.effSeconds / 3600);
+  const effM = Math.floor((report.effSeconds % 3600) / 60);
   return (
     <Modal title="ĐOÀN QUÂN VẪN HÀNH QUÂN" subtitle="Chiến lợi phẩm thu được khi bạn rời đi" accent="#ffd23c" onClose={onClose}>
       <div className="text-center py-2">
@@ -2496,6 +2575,13 @@ export function OfflineModal({ report, onClose }: { report: OfflineReport; onClo
         </div>
         <p className="font-body text-[10px] text-[var(--color-bone-faint)] mt-3 leading-snug">
           Tính theo {Math.round(BAL.OFFLINE_RATE * 100)}% nhịp farm chủ động, tối đa {report.capH} giờ.
+          {halved && (
+            <>
+              {' '}<b className="text-[#ff9a3c]">Quá {report.fullH} giờ</b> — mỗi giờ sau mốc đó
+              {' '}chỉ còn tính <b className="text-[#ff9a3c]">một nửa</b>, nên phần này quy ra
+              {' '}<b className="text-[var(--color-bone-dim)]">{effH} giờ {effM} phút</b> công cày.
+            </>
+          )}
           {capped && (
             <>
               {' '}<b className="text-[#ff9a3c]">Đã chạm trần</b> — nâng Di Tích

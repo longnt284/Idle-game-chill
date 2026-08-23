@@ -743,11 +743,23 @@ export const MAX_ITEM_SLOTS = 3;
 const GACHA_HIKE = 1.1;
 /** Lần nâng giá thứ hai — mọi cửa quay đều nhân thêm hệ số này. */
 export const GACHA_HIKE_2 = 1.2;
+/**
+ * Lần nâng giá thứ ba, và nó **chỉ áp cho Đài Triệu Hồi đồng hành**: +100%.
+ *
+ * Cố ý không đụng tới lò rèn vũ khí lẫn Triệu Hồi Trang Phục. Đồng hành vừa
+ * được buff 20% chỉ số lại vừa cộng thêm Công/Máu thẳng cho Kael qua hệ Liên
+ * Kết Đồng Hành, nên mỗi lượt quay nay đáng giá gấp đôi lúc trước — giá phải
+ * theo kịp, nếu không thì mọi con đường sức mạnh khác thành thừa. Vũ khí và
+ * trang phục không được buff gì nên không có lý do gì để đắt lên theo.
+ */
+export const GACHA_HIKE_3 = 2;
 const hike = (base: number): number => Math.round(base * GACHA_HIKE * GACHA_HIKE_2);
-export const GACHA_COST = hike(100);
-export const GACHA_X10_COST = hike(900);
-export const GACHA_X100_COST = hike(8500);
-export const GACHA_X500_COST = hike(40000);
+/** Riêng cửa quay đồng hành: cộng thêm lần nâng giá thứ ba. */
+const hikeComp = (base: number): number => Math.round(base * GACHA_HIKE * GACHA_HIKE_2 * GACHA_HIKE_3);
+export const GACHA_COST = hikeComp(100);
+export const GACHA_X10_COST = hikeComp(900);
+export const GACHA_X100_COST = hikeComp(8500);
+export const GACHA_X500_COST = hikeComp(40000);
 export const WGACHA_COST = hike(150);
 export const WGACHA_X10_COST = hike(1350);
 /** Rèn ×100: chiết khấu 15% so với 100 lượt lẻ, giống nhịp của Triệu Hồi ×100. */
@@ -925,28 +937,106 @@ export const FLOOR_NAMES = [
 ];
 
 export type BossKind = 'knight' | 'ogre' | 'lich' | 'demon' | 'queen';
-export interface BossDef { name: string; kind: BossKind }
+
+// ---------- tuyệt kỹ của boss ----------
+/**
+ * Mỗi boss có **một** tuyệt kỹ riêng, và đó là điều duy nhất phân biệt hai con
+ * boss cùng `kind`. Trước đây chiêu boss chỉ tra theo `kind` nên cả 37 con chỉ
+ * dùng đúng 5 chiêu — đánh tới tầng 60 là người chơi thuộc lòng hết. Nay chiêu
+ * gắn vào từng con, nên gặp boss mới là phải đọc lại vạch báo trước.
+ *
+ * Mười hai chiêu chia thành ba nhóm, và chúng đánh vào ba điểm yếu khác nhau
+ * của đội hình để không có một cách chống đỡ nào ăn hết:
+ * - **Sát thương thẳng** (`quake`, `judgment`, `meteorrain`, `inferno`) — thử
+ *   máu và khả năng chịu đòn của hàng tiền phong.
+ * - **Khống chế** (`soulchain`, `frostgrave`, `swarm`) — thử khả năng duy trì
+ *   sát thương khi mất người.
+ * - **Bào mòn** (`bloodrite`, `plague`, `voidgaze`, `rend`, `eclipse`) — thử
+ *   DPS thật: kéo dài trận là boss hồi lại hết những gì đã mất.
+ */
+export type BossUltId =
+  | 'quake' | 'bloodrite' | 'soulchain' | 'plague' | 'meteorrain' | 'frostgrave'
+  | 'voidgaze' | 'swarm' | 'rend' | 'inferno' | 'judgment' | 'eclipse';
+
+export interface BossUltDef {
+  id: BossUltId;
+  /** Màu vạch báo trước và màu chữ cảnh báo. */
+  color: string;
+  /** Mô tả ngắn cho bảng Sổ Tay Boss — nói đúng thứ người chơi cần đề phòng. */
+  desc: string;
+}
+/**
+ * Thông số chung của mười hai chiêu. Mọi con số sát thương ở đây là **hệ số
+ * nhân với `atk` của chính con boss đó**, nên chúng tự lớn theo tầng mà không
+ * cần bảng riêng cho từng chặng.
+ */
+export const BOSS_ULTS: Record<BossUltId, BossUltDef> = {
+  quake: { id: 'quake', color: '#ff8a3c', desc: 'Nện đất — dồn ×2.4 sát thương lên toàn hàng tiền phong và làm choáng họ.' },
+  bloodrite: { id: 'bloodrite', color: '#ff3b52', desc: 'Huyết tế — rút máu cả đội, hút phần đó thành máu cho chính mình.' },
+  soulchain: { id: 'soulchain', color: '#c9a8ff', desc: 'Xích hồn — trói ba người bất động và siết ×1.1 sát thương.' },
+  plague: { id: 'plague', color: '#8dff9a', desc: 'Ôn dịch — chặn đứng mọi nguồn hồi máu của đội trong 6 giây.' },
+  meteorrain: { id: 'meteorrain', color: '#ffb43c', desc: 'Mưa vẫn thạch — năm khối đá rơi vào năm mục tiêu ngẫu nhiên.' },
+  frostgrave: { id: 'frostgrave', color: '#8cdcff', desc: 'Băng mộ — đóng băng toàn đội một nhịp, kèm sát thương lan.' },
+  voidgaze: { id: 'voidgaze', color: '#a78bfa', desc: 'Hư vô chi nhãn — xoá thẳng 22% máu HIỆN TẠI của mọi người, giáp không cản được.' },
+  swarm: { id: 'swarm', color: '#7dff5a', desc: 'Triệu bầy — gọi thêm ba con quái nhỏ vào giữa trận.' },
+  rend: { id: 'rend', color: '#ff9a3c', desc: 'Xé giáp — đội mất 30% sát thương trong 7 giây.' },
+  inferno: { id: 'inferno', color: '#ff5a1e', desc: 'Liệt hoả — thiêu toàn đội, vết bỏng còn đốt tiếp 5 giây.' },
+  judgment: { id: 'judgment', color: '#ffd23c', desc: 'Phán quyết — dồn ×3.6 sát thương vào người đang khoẻ nhất.' },
+  eclipse: { id: 'eclipse', color: '#b14bff', desc: 'Nhật thực — boss tự tăng kháng và tốc đánh trong 8 giây.' },
+};
+
+export interface BossDef {
+  name: string;
+  kind: BossKind;
+  /** Tuyệt kỹ riêng — mỗi con một chiêu, không con nào trùng nhịp với con trước. */
+  ult: BossUltId;
+  /** Tên chiêu hiện trên vạch cảnh báo. Đặt theo cốt của từng con. */
+  ultName: string;
+}
 export const BOSSES: BossDef[] = [
-  { name: 'Zogma Kẻ Nghiền Xương', kind: 'ogre' }, { name: 'Nyx Dơi Chúa', kind: 'demon' }, { name: 'Marrow Cốt Tướng', kind: 'knight' },
-  { name: 'Umbra Hầu Bóng', kind: 'lich' }, { name: 'Grimm Thợ Gặt Nhí', kind: 'knight' }, { name: 'Slaug Chúa Tể Gai', kind: 'ogre' },
-  { name: 'Vexxa Góa Phụ Đen', kind: 'queen' }, { name: 'Drowner Quỷ Đầm Lầy', kind: 'demon' }, { name: 'Karzeth Hiệp Sĩ Tro', kind: 'knight' },
-  { name: 'MORGRIM — Kị Sĩ Phản Thệ', kind: 'knight' },
-  { name: 'Huyết Hầu Tước Varnek', kind: 'demon' }, { name: 'Ozzie Hàm Thép', kind: 'ogre' }, { name: 'Crypta Nữ Tu Máu', kind: 'queen' },
-  { name: 'Fenwick Kẻ Đói', kind: 'ogre' }, { name: 'Skraal Chúa Đàn Dơi', kind: 'demon' }, { name: 'Lillith Búp Bê Gương', kind: 'queen' },
-  { name: 'Thane Chuông Tử', kind: 'lich' }, { name: 'Bolgath Đao Phủ', kind: 'ogre' }, { name: 'Morgatha Mụ Phù Thủy', kind: 'lich' },
-  { name: 'ISHVARA — Sứ Đồ Đói Khát', kind: 'queen' },
-  { name: 'Azkel Thiên Sứ Sa Ngã', kind: 'demon' }, { name: 'Root Vua Rừng Treo', kind: 'ogre' }, { name: 'Xol Chúa Tể Sa Mạc', kind: 'lich' },
-  { name: 'Thủy Quái Leviar', kind: 'queen' }, { name: 'Dusk Bóng Đèn Tắt', kind: 'lich' }, { name: 'Astraeus Kẻ Ăn Sao', kind: 'demon' },
-  { name: 'Zephyr Linh Hồn Gió', kind: 'lich' }, { name: 'Null Kẻ Vô Danh', kind: 'knight' }, { name: 'Omega Hộ Vệ Ngai', kind: 'knight' },
-  { name: 'VÔ DIỆN THẦN — Bàn Tay Trái', kind: 'demon' },
-  { name: 'VEXAL — Chúa Tể Vực Sâu', kind: 'demon' },
-  { name: 'CARMILLA — Huyết Nữ Hoàng', kind: 'queen' },
-  { name: 'ZERATH — Kẻ Nuốt Sao', kind: 'lich' },
-  { name: 'KORGATH — Thần Sấm Sụp Đổ', kind: 'ogre' },
-  { name: 'ARCHON — Thẩm Phán Lửa', kind: 'knight' },
-  { name: 'NYX — Hình Hài Vô Định', kind: 'demon' },
-  { name: 'CHÚA TỂ HỖN MANG — Khởi Nguồn', kind: 'demon' },
+  // ---- tầng 1–10: mỗi con một chiêu, xoay đủ mười hai chiêu trước khi lặp ----
+  { name: 'Zogma Kẻ Nghiền Xương', kind: 'ogre', ult: 'quake', ultName: 'Nghiền Xương' },
+  { name: 'Nyx Dơi Chúa', kind: 'demon', ult: 'bloodrite', ultName: 'Hút Huyết' },
+  { name: 'Marrow Cốt Tướng', kind: 'knight', ult: 'rend', ultName: 'Bẻ Giáp' },
+  { name: 'Umbra Hầu Bóng', kind: 'lich', ult: 'soulchain', ultName: 'Xích Bóng' },
+  { name: 'Grimm Thợ Gặt Nhí', kind: 'knight', ult: 'judgment', ultName: 'Lưỡi Hái Chọn Mặt' },
+  { name: 'Slaug Chúa Tể Gai', kind: 'ogre', ult: 'swarm', ultName: 'Gai Nảy Mầm' },
+  { name: 'Vexxa Góa Phụ Đen', kind: 'queen', ult: 'plague', ultName: 'Tơ Độc' },
+  { name: 'Drowner Quỷ Đầm Lầy', kind: 'demon', ult: 'frostgrave', ultName: 'Nhấn Chìm' },
+  { name: 'Karzeth Hiệp Sĩ Tro', kind: 'knight', ult: 'inferno', ultName: 'Tro Bỏng' },
+  { name: 'MORGRIM — Kị Sĩ Phản Thệ', kind: 'knight', ult: 'eclipse', ultName: 'Thệ Ước Gãy' },
+  // ---- tầng 11–20 ----
+  { name: 'Huyết Hầu Tước Varnek', kind: 'demon', ult: 'bloodrite', ultName: 'Yến Huyết' },
+  { name: 'Ozzie Hàm Thép', kind: 'ogre', ult: 'quake', ultName: 'Cắn Nghiến' },
+  { name: 'Crypta Nữ Tu Máu', kind: 'queen', ult: 'voidgaze', ultName: 'Lời Nguyện Rỗng' },
+  { name: 'Fenwick Kẻ Đói', kind: 'ogre', ult: 'meteorrain', ultName: 'Ném Đá Tảng' },
+  { name: 'Skraal Chúa Đàn Dơi', kind: 'demon', ult: 'swarm', ultName: 'Gọi Đàn' },
+  { name: 'Lillith Búp Bê Gương', kind: 'queen', ult: 'soulchain', ultName: 'Chỉ Điều Khiển' },
+  { name: 'Thane Chuông Tử', kind: 'lich', ult: 'judgment', ultName: 'Hồi Chuông Điểm Danh' },
+  { name: 'Bolgath Đao Phủ', kind: 'ogre', ult: 'rend', ultName: 'Nhát Chặt Ngang' },
+  { name: 'Morgatha Mụ Phù Thủy', kind: 'lich', ult: 'plague', ultName: 'Nồi Thuốc Thối' },
+  { name: 'ISHVARA — Sứ Đồ Đói Khát', kind: 'queen', ult: 'voidgaze', ultName: 'Cơn Đói Không Đáy' },
+  // ---- tầng 21–30 ----
+  { name: 'Azkel Thiên Sứ Sa Ngã', kind: 'demon', ult: 'judgment', ultName: 'Phán Quyết Sa Ngã' },
+  { name: 'Root Vua Rừng Treo', kind: 'ogre', ult: 'soulchain', ultName: 'Rễ Siết Cổ' },
+  { name: 'Xol Chúa Tể Sa Mạc', kind: 'lich', ult: 'rend', ultName: 'Bão Cát Mài' },
+  { name: 'Thủy Quái Leviar', kind: 'queen', ult: 'frostgrave', ultName: 'Xoáy Nước Đóng Băng' },
+  { name: 'Dusk Bóng Đèn Tắt', kind: 'lich', ult: 'eclipse', ultName: 'Tắt Đèn' },
+  { name: 'Astraeus Kẻ Ăn Sao', kind: 'demon', ult: 'meteorrain', ultName: 'Nuốt Sao Nhả Đá' },
+  { name: 'Zephyr Linh Hồn Gió', kind: 'lich', ult: 'swarm', ultName: 'Gió Cuốn Xác' },
+  { name: 'Null Kẻ Vô Danh', kind: 'knight', ult: 'voidgaze', ultName: 'Xoá Tên' },
+  { name: 'Omega Hộ Vệ Ngai', kind: 'knight', ult: 'quake', ultName: 'Chấn Ngai' },
+  { name: 'VÔ DIỆN THẦN — Bàn Tay Trái', kind: 'demon', ult: 'inferno', ultName: 'Bàn Tay Bốc Cháy' },
+  // ---- boss cuối và vòng lặp Vực Vô Tận ----
+  { name: 'VEXAL — Chúa Tể Vực Sâu', kind: 'demon', ult: 'eclipse', ultName: 'Vực Nuốt Ánh Sáng' },
+  { name: 'CARMILLA — Huyết Nữ Hoàng', kind: 'queen', ult: 'bloodrite', ultName: 'Vũ Hội Máu' },
+  { name: 'ZERATH — Kẻ Nuốt Sao', kind: 'lich', ult: 'meteorrain', ultName: 'Thiên Hà Sụp' },
+  { name: 'KORGATH — Thần Sấm Sụp Đổ', kind: 'ogre', ult: 'quake', ultName: 'Sấm Rơi Xuống Đất' },
+  { name: 'ARCHON — Thẩm Phán Lửa', kind: 'knight', ult: 'inferno', ultName: 'Hoả Đình Phán Xử' },
+  { name: 'NYX — Hình Hài Vô Định', kind: 'demon', ult: 'voidgaze', ultName: 'Nhìn Thẳng Vào Hư Vô' },
+  { name: 'CHÚA TỂ HỖN MANG — Khởi Nguồn', kind: 'demon', ult: 'plague', ultName: 'Hỗn Mang Ăn Mòn' },
 ];
+export const bossUltOf = (b: BossDef): BossUltDef => BOSS_ULTS[b.ult];
 
 // ============ NGỌC HUYẾT — nâng chỉ số cho Kael ============
 // Ngọc vốn chỉ dùng để triệu hồi; đây là nơi tiêu thứ hai, và là cách để
@@ -1081,6 +1171,34 @@ export const BAL = {
   FOE_HP_RATE: 1.0375,
   /** Sát thương quái tăng chậm hơn máu → về sau đội hình bền hơn. */
   FOE_ATK_RATE: 1.0325,
+  /**
+   * Buff sức mạnh quái: **+50%** vào cả Máu lẫn Công, ở mọi tầng.
+   * Nhân ở gốc (`foeHpBase`/`foeAtkBase`) chứ không sửa `FOE_HP0`/`FOE_ATK0`,
+   * để hai con số gốc còn giữ nguyên ý nghĩa lịch sử và lần buff này gỡ ra
+   * được bằng đúng một dòng nếu nó quá tay.
+   */
+  FOE_POWER_MUL: 1.5,
+  /**
+   * Sát thương quái cộng dồn **tuyến tính** theo tầng, chồng lên đường cong
+   * nhân sẵn có: mỗi tầng +1.2%, tối đa +250%.
+   * Đây là câu trả lời cho việc càng về sau đội hình càng bền: máu quái vốn
+   * đã tăng nhanh hơn sát thương, nên nếu không có nhánh này thì tầng 80 chỉ
+   * là tầng 40 kéo dài — quái cắn không đau, chỉ lâu chết.
+   */
+  FOE_LATE_ATK_PER_FLOOR: 0.012,
+  FOE_LATE_ATK_CAP: 2.5,
+  /**
+   * Từ tầng này trở đi quái bắt đầu **tự hồi máu**, và mỗi tầng hồi nhanh
+   * thêm một chút. Đây là bộ lọc DPS: đội chỉ có máu mà thiếu sát thương sẽ
+   * đứng mãi không hạ nổi, thay vì thắng chậm.
+   */
+  FOE_REGEN_FLOOR: 20,
+  /** Máu hồi mỗi giây (tỉ lệ máu tối đa) cộng thêm cho mỗi tầng vượt mốc trên. */
+  FOE_REGEN_PER_FLOOR: 0.0006,
+  /** Trần hồi máu của quái thường. */
+  FOE_REGEN_CAP: 0.03,
+  /** Boss hồi nhanh hơn quái thường bấy nhiêu lần. */
+  BOSS_REGEN_MUL: 1.5,
   /** Vàng rơi mỗi đợt. */
   GOLD0: 9,
   GOLD_RATE: 1.055,
@@ -1091,13 +1209,32 @@ export const BAL = {
   LEVEL_POWER: 1.1,
   /** Máu nhận được mỗi cấp (thấp hơn công một chút để boss vẫn nguy hiểm). */
   LEVEL_HP: 1.093,
-  /** Hệ số khó thêm cho mỗi tầng vượt quá tầng 100 (Vực Vô Tận). */
-  ENDLESS_RATE: 1.55,
+  /**
+   * Hệ số khó thêm cho mỗi tầng vượt quá tầng 100 (Vực Vô Tận): 1.55 → **2.0**.
+   * Nghĩa là mỗi lượt dọn xong một tầng Vực Vô Tận thì quái tầng sau mạnh hơn
+   * đúng 100% — đây là nơi duy nhất đường cong được phép dốc đứng như vậy, vì
+   * tới đó người chơi đã có Thăng Hoa, vũ khí bậc cao và Ngọc Khảm để nhân
+   * ngược lại. Trước tầng 100 con số này không có hiệu lực.
+   */
+  ENDLESS_RATE: 2.0,
   /** Ngọc rơi cơ bản. */
   GEM_CHANCE: 0.28,
   /** Thưởng ngoại tuyến = tỉ lệ này × tốc độ farm chủ động. */
   OFFLINE_RATE: 0.35,
   OFFLINE_CAP_H: 8,
+  /**
+   * Số giờ đầu tiên được tính **trọn** tỉ lệ trên. Bằng đúng trần gốc, nên ai
+   * không nâng Di Tích `restT` thì không thấy khác gì.
+   */
+  OFFLINE_FULL_H: 8,
+  /**
+   * Mỗi giây vắng mặt **sau** mốc `OFFLINE_FULL_H` chỉ còn tính bằng nửa.
+   * Trần vẫn là `offlineCapH()` (8 giờ, nâng được tới 24 nhờ Di Tích), nên
+   * phần kéo dài thêm vẫn đáng nâng — chỉ là không còn đáng bằng tám giờ đầu.
+   * Mục đích: người ngủ một đêm rồi vào chơi vẫn hơn hẳn người bỏ máy cả tuần,
+   * nên nghỉ dài không còn là cách farm tối ưu.
+   */
+  OFFLINE_LATE_RATE: 0.5,
   /** Thăng Hoa: mỗi Huyết Ấn cộng bấy nhiêu vào hệ số nhân toàn cục. */
   SEAL_BONUS: 0.18,
   /** Tầng tối thiểu để được Thăng Hoa. */
@@ -1114,6 +1251,18 @@ export const BAL = {
    */
   COMPANION_POWER: 0.6,
   /**
+   * Buff chung cho **mọi** đồng hành: +20% Công và +20% Máu, nhân sau
+   * `COMPANION_POWER`. Tách riêng thay vì sửa thẳng 0.6 → 0.72 để lần cân
+   * bằng sau còn đọc được đâu là trục thiết kế (60%) và đâu là lần buff (20%).
+   */
+  COMPANION_BUFF: 1.2,
+  /**
+   * Cắt 25% máu của **cả Kael lẫn đồng hành**, nhân vào cuối đường tính máu.
+   * Một hằng số dùng chung cho hai bên là cố ý: máu hai phe phải nhúc nhích
+   * cùng nhau, nếu không thì hàng tiền phong và Kael lệch vai trò.
+   */
+  PARTY_HP_TRIM: 0.75,
+  /**
    * Sát thương gốc của Kael ở cấp 1 — hạ còn 1/3 (95 → 32).
    * Kael bắt đầu yếu và mạnh lên bằng cấp, Ngọc, Tiến Hoá, vũ khí; không còn
    * chuyện một mình cân cả tầng ngay từ đợt đầu.
@@ -1125,8 +1274,16 @@ export const BAL = {
   // ---------- TRẦN SỨC MẠNH ----------
   // Mọi trần nằm ở đây, không rải rác trong engine: sửa một chỗ là toàn bộ
   // đường tính (Kael, đồng hành, giao diện) đổi theo cùng lúc.
-  /** Trần chí mạng của mọi đơn vị phe ta. */
+  /** Trần chí mạng của đồng hành. */
   CRIT_CAP: 0.6,
+  /**
+   * Trần chí mạng của **riêng Kael**: 60% → **40%**.
+   * Kael ăn chí mạng từ quá nhiều nguồn cùng lúc (Ngọc Tử Huyệt, vật phẩm,
+   * vũ khí, Liên Kết) nên chạm trần rất sớm và mọi nguồn sau đó thành vô
+   * nghĩa. Hạ trần xuống 40% đẩy giá trị về phía Ngọc Trí Mạng và tốc đánh —
+   * hai thứ vẫn còn chỗ để lớn. Đồng hành giữ nguyên 60%.
+   */
+  KAEL_CRIT_CAP: 0.4,
   /** Mỗi nguồn hút máu đóng góp tối đa bấy nhiêu. */
   LIFESTEAL_STACK: 0.05,
   /** Trần hút máu sau khi cộng mọi nguồn. */
@@ -1155,6 +1312,57 @@ export const BAL = {
   BOSS_ATK_MUL: 1.95,
   /** Thời gian báo trước (telegraph) của chiêu boss — 1.15s → 0.8s. */
   BOSS_TELEGRAPH: 0.8,
+  /**
+   * ---------- KHÁNG CỦA BOSS ----------
+   * Boss (và **chỉ** boss) giảm sát thương nhận vào theo hai đường riêng:
+   * `phys` chặn đòn cận chiến, `magic` chặn đòn tầm xa. Kael luôn đánh cận
+   * chiến nên anh ăn kháng vật lý; đội hình toàn cung/pháp sẽ ăn kháng phép.
+   *
+   * Đặt hai con số bằng nhau là cố ý ở mốc khởi điểm — cái tạo ra lựa chọn là
+   * `BOSS_RES_SPREAD` bên dưới, khiến từng con boss lệch về một phía, nên đội
+   * hình lai (vừa cận vừa xa) luôn qua được, còn đội hình dồn hết vào một
+   * kiểu sát thương sẽ có những con boss rất khó gặm.
+   */
+  BOSS_PHYS_RES0: 0.15,
+  BOSS_MAGIC_RES0: 0.15,
+  /** Mỗi tầng cộng thêm bấy nhiêu vào cả hai loại kháng. */
+  BOSS_RES_PER_FLOOR: 0.0035,
+  /** Độ lệch giữa hai loại kháng, đổi dấu theo từng con boss. */
+  BOSS_RES_SPREAD: 0.12,
+  /** Trần cứng của một loại kháng — quá mốc này thì mọi đội hình đều tắc. */
+  BOSS_RES_CAP: 0.55,
+  /** Kháng cộng thêm trong lúc boss đang bật tuyệt kỹ Nhật Thực. */
+  BOSS_ULT_RES: 0.2,
+  /** Nhật Thực kéo dài bấy nhiêu giây và nhân tốc ra đòn của boss lên bấy nhiêu. */
+  BOSS_ULT_BUFF_T: 8,
+  BOSS_ULT_HASTE: 1.6,
+  /** Xé Giáp — đội mất bấy nhiêu phần sát thương, trong bấy nhiêu giây. */
+  TEAM_WEAKEN: 0.3,
+  TEAM_WEAKEN_T: 7,
+  /** Ôn Dịch — chặn mọi nguồn hồi máu của đội trong bấy nhiêu giây. */
+  TEAM_NOHEAL_T: 6,
+  /** Liệt Hoả — vết bỏng kéo dài bấy nhiêu giây, mỗi giây mất bấy nhiêu phần `atk` của boss. */
+  BURN_T: 5,
+  BURN_DPS: 0.22,
+  /** Vàng rơi từ boss — nâng 12 → 16 để bù cho phần máu và kháng vừa cộng. */
+  BOSS_GOLD_MUL: 16,
+
+  // ---------- LIÊN KẾT ĐỒNG HÀNH → KAEL ----------
+  /**
+   * Đồng hành nay **cộng thẳng chỉ số cho Kael**, không chỉ đứng đánh cạnh anh.
+   * Mỗi người cộng `BOND_*_PER`, nhân theo bậc hiếm (`1 + bậc × BOND_RARITY_STEP`),
+   * nên một Thần Thoại đáng bằng ba Thường.
+   *
+   * Người ở **đội tiếp viện** vẫn tính, nhưng chỉ bằng `BOND_RESERVE_W` — gom
+   * đủ 50 đồng hành là có ý nghĩa, mà 12 chỗ trên sân vẫn là chỗ đáng tranh.
+   */
+  BOND_ATK_PER: 0.025,
+  BOND_HP_PER: 0.03,
+  BOND_RARITY_STEP: 0.5,
+  BOND_RESERVE_W: 0.25,
+  /** Trần phần cộng — không có trần thì 72 đồng hành sẽ nuốt mọi hệ khác. */
+  BOND_ATK_CAP: 1.2,
+  BOND_HP_CAP: 1.5,
 } as const;
 
 // ============ ĐỘ KHÓ VỰC VÔ TẬN ============
@@ -1184,7 +1392,7 @@ export interface DungeonModeDef {
 export const DUNGEON_MODES: DungeonModeDef[] = [
   {
     id: 'normal', name: 'THƯỜNG', short: 'Thường',
-    desc: 'Vực Vô Tận nguyên bản — quái và phần thưởng giữ nguyên.',
+    desc: 'Vực Vô Tận nguyên bản — mỗi tầng dọn xong thì tầng sau quái mạnh gấp đôi.',
     color: '#8cdcff', foeMul: 1, rewardMul: 1, edictMul: 1,
   },
   {

@@ -1,7 +1,7 @@
 # Huyết Kiếm Ca — Idle Dungeon RPG
 
-Game idle tự động chiến đấu: Kael và đoàn quân đi xuống 100 tầng hầm ngục,
-37 tướng quỷ, 72 đồng hành có thể chiêu mộ. Chạy hoàn toàn trên trình duyệt,
+Game idle tự động chiến đấu: Kael và đoàn quân đi xuống 200 tầng hầm ngục,
+47 tướng quỷ, 72 đồng hành có thể chiêu mộ. Chạy hoàn toàn trên trình duyệt,
 không cần máy chủ, tiến trình lưu trong `localStorage`.
 
 ```bash
@@ -23,7 +23,7 @@ npm run typecheck
 | `src/game/color.ts` | Phép biến đổi màu có ghi nhớ (renderer gọi hàng trăm lần mỗi khung hình). |
 | `src/game/daily.ts` | Lịch điểm danh 30 ô và cách quy đổi từng loại phần thưởng. |
 | `src/game/quests.ts` | Nhiệm vụ ngày/tuần và đường mùa giải Huyết Lệnh. Nhiệm vụ **không có bộ đếm riêng**: mỗi ô ghi mốc bộ đếm lúc sinh ra, tiến độ là hiệu số. |
-| `src/game/synergy.ts` | Liên Kết đội hình — buff theo môn phái và vai trò, chỉ đếm 12 người đứng trên sân. |
+| `src/game/synergy.ts` | Liên Kết đội hình — buff theo môn phái và vai trò, chỉ đếm 10 người đứng trên sân. |
 | `src/game/relics.ts` | Cây Di Tích: lớp meta thứ hai nằm trên Thăng Hoa, tiêu Mảnh Linh Hồn. |
 | `src/game/trials.ts` | Tháp Thử Thách: 12 tầng boss-rush kèm luật riêng, và bảng đổi Huy Hiệu. |
 | `src/game/expedition.ts` | Phái Đoàn: cử đồng hành dự bị đi 4/8/24 giờ đổi lấy tài nguyên. |
@@ -59,10 +59,10 @@ thấy lưng và không đếm nổi đội hình.
 | **Tiến Hoá** | `EVOLUTIONS` trong `data.ts` | Mỗi 50 cấp Kael đổi hình hài và mở thêm một chiêu **giữ vĩnh viễn**. Chiêu cũ vẫn cộng dồn, nên `HeroUnit.skills` là mảng chứ không phải một giá trị. |
 | **Ngọc Huyết** | `RUNES` trong `data.ts` | Sáu loại khảm nâng chỉ số riêng cho Kael, mua bằng Ngọc. Đây là nơi tiêu Ngọc thứ hai ngoài Triệu Hồi. |
 | **Vũ khí** | `WEAPONS` trong `data.ts` | 6 loại × **10 bậc** (`WTIER_ORDER`, tách hẳn khỏi `Rarity` của đồng hành). Gom đủ `WEAPON_MERGE` bản trùng thì lột xác lên bậc trên cùng loại, và phép ghép chạy lan truyền. Ở bậc cao nhất, bản trùng đổi thành tinh luyện. |
-| **Độ khó** | `DUNGEON_MODES` trong `data.ts` | Hard/Evil mở sau khi dọn trọn 100 tầng, **chỉ có hiệu lực trong Vực Vô Tận**. Quái ×2 / ×2.5, thưởng ×0.9 / ×0.8, Ấn Điểm ×1.8 / ×2.6. |
-| **Cửa Hàng** | `SHOP_ITEMS` trong `data.ts` | Bốn trang phục Kael và bốn skin vũ khí, trả bằng **cả Vàng lẫn Ngọc** trong một giao dịch. Trường `fx` (1–4) là bậc hiệu ứng mà renderer chồng thêm. Hai món đắt nhất khoá sau mốc dọn một tầng ở Evil. |
+| **Độ khó** | `DUNGEON_MODES` trong `data.ts` | Hard/Evil mở sau khi dọn trọn 200 tầng, **chỉ có hiệu lực trong Vực Vô Tận**. Quái ×2 / ×2.5, thưởng ×0.9 / ×0.8, Ấn Điểm ×1.8 / ×2.6. |
+| **Cửa Hàng** | `SHOP_ITEMS` trong `data.ts` | **Mười** trang phục Kael và **mười** skin vũ khí, xếp theo giá tăng dần, trả bằng **cả Vàng lẫn Ngọc** trong một giao dịch. Trường `fx` (1–5) là bậc hiệu ứng mà renderer chồng thêm. Bốn món có dấu đầu lâu (`evilOnly`) khoá sau mốc dọn một tầng ở Evil. |
 | **Huyết Lệnh** | `quests.ts` | 4 ô nhiệm vụ ngày + 3 ô tuần nuôi đường mùa giải 40 bậc, reset cùng chu kỳ tháng với lịch điểm danh. |
-| **Liên Kết** | `SYNERGIES` trong `synergy.ts` | Buff khi xếp nhiều đồng hành cùng môn phái/vai trò. Chỉ đếm **12 người trên sân**, không đếm đội tiếp viện — đếm cả 50 thì mọi liên kết bật sẵn và cơ chế thành buff miễn phí. |
+| **Liên Kết** | `SYNERGIES` trong `synergy.ts` | Buff khi xếp nhiều đồng hành cùng môn phái/vai trò. Chỉ đếm **10 người trên sân** (chia cứng theo hàng: tiền phong 4, trung quân 3, hậu quân 3 — cạnh Kael), không đếm đội tiếp viện — đếm cả 50 thì mọi liên kết bật sẵn và cơ chế thành buff miễn phí. |
 | **Cây Di Tích** | `RELICS` trong `relics.ts` | 12 nút có nhánh phụ thuộc, tiêu Mảnh Linh Hồn nhận khi Thăng Hoa. Mọi hiệu ứng là **cộng thêm vào công thức có sẵn**; nút nào cần sửa `BAL` là nút đó đã sai chỗ. Đây cũng là nơi nới trần ngoại tuyến 8 → 24 giờ. |
 | **Tháp Thử Thách** | `TRIALS` trong `trials.ts` | 12 tầng boss-rush có đồng hồ và **không hồi sinh** — nơi duy nhất trong game có thể thua. Mỗi tầng bật một luật vô hiệu hoá một cách chơi quen thuộc. Trả Huy Hiệu, và Huy Hiệu không đổi qua lại với Vàng/Ngọc. |
 | **Phái Đoàn** | `EXPEDITION_ROUTES` trong `expedition.ts` | Cử đồng hành đi 4/8/24 giờ. Người đi bị **rút khỏi đội hình** cho tới khi về — không có cái giá đó thì đây chỉ là nút bấm cho tài nguyên miễn phí. |
@@ -130,9 +130,29 @@ các nguồn nhân khác bù vào (cấp thưởng khi hạ boss, trang bị, v�
 lệ, và hệ số Huyết Ấn từ Thăng Hoa). Đổi bất kỳ hằng số nào trong `BAL` thì
 phải kiểm tra lại quan hệ trên, nếu không sẽ sinh ra tường chắn hoặc lạm phát.
 
+Đường cong trên chỉ đúng cho những tầng đầu. Từ tầng `FOE_LATE_FLOOR` (15)
+trở đi, quái ăn thêm một **bậc thang theo tầng** (`FOE_LATE_HP_RATE`,
+`FOE_LATE_ATK_RATE`) và boss ăn thêm một bậc riêng chồng lên
+(`BOSS_LATE_*`). Đây là câu trả lời cho việc "càng về sau càng dễ": mọi
+nguồn nhân sức mạnh của người chơi cộng dồn theo **thời gian chơi**, không
+theo tầng, nên nếu độ khó chỉ bám `FOE_HP_RATE` thì tầng sâu luôn nhẹ hơn
+tầng đầu. Mười lăm tầng đầu không đụng tới một con số nào — chỉ chặng sau
+mới nặng thêm.
+
+Vài chốt thiết kế khác trong `BAL`:
+
+- **Hồi sinh Kael** (`KAEL_RESPAWN*`): Kael luôn đứng dậy trong 1–3 giây vì
+  anh là nguồn sát thương chính và là thứ người chơi đang nhìn; đồng hành
+  giữ nhịp 6 giây (`COMPANION_RESPAWN`) nên họ gục là một cái giá thật.
+- **Khoá tua ×4** (`SPEED_X4_LEVEL` = 400): trước cấp đó chỉ mở tới ×3, vì
+  tua ×4 khi đội còn yếu làm vạch báo trước của boss trôi nhanh hơn mắt đọc.
+- **Sức chứa ba hàng** (`LANE_CAP` = `[5, 3, 3]`): Kael chiếm một chỗ hàng
+  đầu nên còn 4 cho đồng hành; hai hàng sau mỗi hàng 3 → đúng `MAX_FIELD`
+  (10) đồng hành trên sân.
+
 ## Hiệu năng
 
-Chuyến Phái Đoàn tự bốc **đội dự bị mạnh nhất** (những người ngoài 12 chỗ
+Chuyến Phái Đoàn tự bốc **đội dự bị mạnh nhất** (những người ngoài 10 chỗ
 trên sân) chứ không bốc người yếu nhất: bốc yếu nhất là cách hiển nhiên hơn
 nhưng lần nào cũng cho ra chuyến tệ nhất, và một mặc định mà lần nào người
 chơi cũng phải sửa là một mặc định sai.

@@ -10,8 +10,9 @@ import {
   SKINS, SKIN_COST, SKIN_SHARD_COST,
   STORY_AFTER, TOTAL_FLOORS, WAVES_PER_FLOOR, WEAPONS, WGACHA_COST, WGACHA_X10_COST,
   WGACHA_X100_COST,
-  bossIndexForFloor, evoStageOf, floorNameOf, fmt, hasBossOnFloor, levelsAffordable,
-  rarityIdx, upgradeCostAt, upgradeCostRange, runeCostAt,
+  bossIndexForFloor, evoStageOf, floorNameOf, fmt, hasBossOnFloor,
+  companionCostAt, companionCostRange, companionLevelsAffordable,
+  rarityIdx, upgradeCostAt, runeCostAt,
   EVOLUTIONS, EVO_EVERY, MAX_EVO, RUNES, TITLES, titleTierOf,
   WEAPON_MERGE, WEAPON_REFINE_STEP, RARITY, nextWeaponOf, weaponById, weaponTypeDef,
   WTIER, WTIER_ORDER, wtierIdx, MAX_WTIER, rollWeaponTier,
@@ -92,8 +93,16 @@ const LANE_SCALE = [1.1, 0.92, 0.76];
 const LANE_ANCHOR = [548, 520, 492];
 /** Khoảng cách giữa hai người cùng hàng — hẹp dần theo chiều sâu. */
 const LANE_GAP = [62, 56, 50];
-/** Số người tối đa mỗi hàng — vượt quá thì dồn sang hàng còn chỗ. */
-const LANE_CAP = 4;
+/**
+ * Sức chứa từng hàng — vượt quá thì dồn sang hàng còn chỗ.
+ *
+ * Hàng đầu ghi 5 vì Kael luôn chiếm một chỗ ở đó: **4 đồng hành + Kael**.
+ * Hai hàng sau mỗi hàng 3. Cộng lại đúng `MAX_FIELD` = 10 đồng hành trên sân,
+ * và đó là điểm mấu chốt của lần đổi này: trước đây 12 chỗ chia đều 4/4/4 nên
+ * người chơi chỉ việc xếp theo lực chiến; nay hàng đầu chật hơn phần còn lại
+ * nên chọn ai đứng đâu mới là quyết định.
+ */
+const LANE_CAP = [5, 3, 3];
 /** Màu nhận diện của từng hàng, dùng cho vạch nền và huy hiệu trên giao diện. */
 const LANE_TINT = ['#ff8a5a', '#ffd23c', '#8cdcff'];
 const LANE_LABEL = ['TIỀN PHONG', 'TRUNG QUÂN', 'HẬU QUÂN'];
@@ -182,7 +191,12 @@ interface Pickup { x: number; y: number; vy: number; vx: number; kind: 'gold' | 
 interface SpawnReq { kind: string; delay: number; lane: number }
 
 export interface EndStats { kills: number; gold: number; playTime: number }
-export interface CompanionSlot { id: string; name: string; rarity: Rarity; level: number; power: number; pos: Pos; hpPct: number }
+export interface CompanionSlot {
+  id: string; name: string; rarity: Rarity; level: number; power: number; pos: Pos; hpPct: number;
+  /** Hàng THẬT SỰ đang đứng (0 tiền phong · 1 trung quân · 2 hậu quân) — có thể
+   *  khác `pos` khi hàng ưa thích đã chật và người này bị dồn sang hàng bên. */
+  lane: number;
+}
 export interface OwnedItem { id: string; name: string; count: number }
 export interface OfflineReport {
   seconds: number;
@@ -524,6 +538,10 @@ export interface MetaInfo {
   title: TitleInfo;
   floor: number; wave: number; kills: number; playTime: number; bestFloor: number;
   speed: number; muted: boolean; paused: boolean; farmMode: boolean;
+  /** Mốc tua cao nhất đang mở (4 khi Kael đã đạt `SPEED_X4_LEVEL`, còn lại 3). */
+  speedMax: number;
+  /** Số cấp còn thiếu để mở tua ×4 — 0 nghĩa là đã mở. */
+  speedX4Need: number;
   seals: number; sealsPending: number; sealMul: number; canPrestige: boolean;
   ownedCompanions: Record<string, number>; party: CompanionSlot[];
   ownedSkins: string[]; equippedSkin: string; ownedItems: OwnedItem[]; equippedItems: string[];
@@ -537,7 +555,7 @@ export interface MetaInfo {
   clothShards: number;
   /** Độ khó Vực Vô Tận đang chọn. */
   mode: DungeonMode;
-  /** Đã dọn trọn 100 tầng chưa — điều kiện mở Hard/Evil. */
+  /** Đã dọn trọn 200 tầng chưa — điều kiện mở Hard/Evil. */
   modesUnlocked: boolean;
   evilCleared: boolean;
   quests: QuestInfo;
@@ -898,14 +916,14 @@ export class GameIdle {
     if (this.trial) return BOSSES[(this.trial.id * 5 + this.trial.wave * 3) % BOSSES.length];
     return BOSSES[bossIndexForFloor(this.floor)];
   }
-  /** Vực Vô Tận (sau tầng 100) tăng độ khó theo cấp số nhân riêng. */
+  /** Vực Vô Tận (sau tầng 200) tăng độ khó theo cấp số nhân riêng. */
   private endlessMul(): number {
     if (this.floor < TOTAL_FLOORS) return 1;
     return Math.pow(BAL.ENDLESS_RATE, this.floor - TOTAL_FLOORS + 1);
   }
   /**
    * Hệ số độ khó Hard/Evil.
-   * Chỉ có hiệu lực **trong Vực Vô Tận**: đổi độ khó của 100 tầng cốt truyện
+   * Chỉ có hiệu lực **trong Vực Vô Tận**: đổi độ khó của 200 tầng cốt truyện
    * sẽ phá vỡ đường cong cân bằng đã tính sẵn, còn ở Vực Vô Tận thì mọi thứ
    * đằng nào cũng đã vượt xa bảng số gốc nên nhân thêm là an toàn.
    */
@@ -924,7 +942,32 @@ export class GameIdle {
     const t = this.trial ? trialById(this.trial.id) : undefined;
     if (t) return BAL.FOE_HP0 * Math.pow(BAL.FOE_HP_RATE, this.trialFoeGw(t) - 1) * t.power;
     return BAL.FOE_HP0 * Math.pow(BAL.FOE_HP_RATE, this.gw() - 1)
-      * this.endlessMul() * this.modeFoeMul() * BAL.FOE_POWER_MUL;
+      * this.endlessMul() * this.modeFoeMul() * BAL.FOE_POWER_MUL
+      * this.foeLateHpMul();
+  }
+  /**
+   * Bậc thang máu theo TẦNG (không phải theo đợt) — xem `FOE_LATE_*` trong
+   * `BAL` để biết vì sao nó phải bám theo tầng.
+   * Tháp Thử Thách không đi qua đây vì đã thoát sớm ở `foeHpBase()`.
+   */
+  private foeLateHpMul(): number {
+    const over = Math.max(0, this.floor - BAL.FOE_LATE_FLOOR);
+    return Math.min(BAL.FOE_LATE_HP_CAP, Math.pow(BAL.FOE_LATE_HP_RATE, over));
+  }
+  private foeLateRateAtkMul(): number {
+    const over = Math.max(0, this.floor - BAL.FOE_LATE_FLOOR);
+    return Math.min(BAL.FOE_LATE_ATK_RATE_CAP, Math.pow(BAL.FOE_LATE_ATK_RATE, over));
+  }
+  /**
+   * Bậc thang riêng của boss, chồng lên bậc thang chung ở trên.
+   * Trả về cặp hệ số (máu, sát thương) và chỉ áp cho quái `boss`.
+   */
+  private bossLateMul(): { hp: number; atk: number } {
+    const over = Math.max(0, this.floor - BAL.FOE_LATE_FLOOR);
+    return {
+      hp: Math.min(BAL.BOSS_LATE_HP_CAP, Math.pow(BAL.BOSS_LATE_HP_RATE, over)),
+      atk: Math.min(BAL.BOSS_LATE_ATK_CAP, Math.pow(BAL.BOSS_LATE_ATK_RATE, over)),
+    };
   }
   /**
    * Phần sát thương cộng dồn tuyến tính theo tầng.
@@ -940,7 +983,7 @@ export class GameIdle {
     if (t) return BAL.FOE_ATK0 * Math.pow(BAL.FOE_ATK_RATE, this.trialFoeGw(t) - 1) * Math.pow(t.power, 0.75);
     return BAL.FOE_ATK0 * Math.pow(BAL.FOE_ATK_RATE, this.gw() - 1)
       * Math.pow(this.endlessMul(), 0.75) * this.modeFoeMul()
-      * BAL.FOE_POWER_MUL * this.foeLateAtkMul();
+      * BAL.FOE_POWER_MUL * this.foeLateAtkMul() * this.foeLateRateAtkMul();
   }
   /**
    * Máu quái tự hồi mỗi giây (tỉ lệ máu tối đa). 0 cho tới `FOE_REGEN_FLOOR`,
@@ -1199,7 +1242,7 @@ export class GameIdle {
 
     // Liên Kết Đồng Hành: mỗi người cộng Công/Máu cho Kael theo bậc hiếm.
     // Người trên sân tính trọn, người ở đội tiếp viện tính một phần — sưu tầm
-    // đủ 50 đồng hành vẫn có giá, mà 12 chỗ trên sân vẫn là chỗ đáng tranh.
+    // đủ 50 đồng hành vẫn có giá, mà 10 chỗ trên sân vẫn là chỗ đáng tranh.
     this.bond = this.bondOf(cands, fieldCap);
 
     // Hào quang toàn đội: buff công, vàng, ngọc (có trần để không tăng vô hạn).
@@ -1298,14 +1341,14 @@ export class GameIdle {
     // Hàng ưu tiên theo vai trò; nếu đã đủ chỗ thì dồn sang hàng kế bên để
     // ba dải vị trí không bao giờ tràn vào nhau.
     let lane = LANE_OF[o.pos];
-    if (laneCount[lane] >= LANE_CAP) {
+    if (laneCount[lane] >= LANE_CAP[lane]) {
       for (let k = 1; k < 3; k++) {
         const alt = (lane + k) % 3;
-        if (laneCount[alt] < LANE_CAP) { lane = alt; break; }
+        if (laneCount[alt] < LANE_CAP[alt]) { lane = alt; break; }
       }
     }
     const n = laneCount[lane]++;
-    const homeX = LANE_ANCHOR[lane] - Math.min(n, LANE_CAP - 1) * LANE_GAP[lane];
+    const homeX = LANE_ANCHOR[lane] - Math.min(n, LANE_CAP[lane] - 1) * LANE_GAP[lane];
     return {
       uid: o.uid, isKael: o.isKael, defId: o.defId, level: o.level,
       atk: o.atk, maxHp: o.maxHp, hp: o.maxHp, aspd: o.aspd,
@@ -1369,22 +1412,23 @@ export class GameIdle {
   }
 
   // ---------- nâng cấp ----------
-  upgradeCostOf(lvl: number): number { return upgradeCostAt(Math.max(1, lvl)); }
+  // Đồng hành dùng bảng giá riêng (`companion*`), đắt hơn bảng gốc 20%.
+  upgradeCostOf(lvl: number): number { return companionCostAt(Math.max(1, lvl)); }
   upgradeBulkCost(id: string, n: number): number {
-    return upgradeCostRange(Math.max(1, this.ownedCompanions[id] ?? 1), n);
+    return companionCostRange(Math.max(1, this.ownedCompanions[id] ?? 1), n);
   }
   upgradeCompanion(id: string): boolean { return this.upgradeCompanionTimes(id, 1) > 0; }
 
   upgradeCompanionTimes(id: string, n: number): number {
     const lvl = this.ownedCompanions[id] ?? 0;
     if (lvl <= 0) return 0;
-    const done = levelsAffordable(lvl, this.gold, n);
+    const done = companionLevelsAffordable(lvl, this.gold, n);
     if (done <= 0) {
       this.toast('Không đủ Vàng để nâng cấp!', '#ff5a6a');
       sfx.warn();
       return 0;
     }
-    this.gold -= upgradeCostRange(lvl, done);
+    this.gold -= companionCostRange(lvl, done);
     this.ownedCompanions[id] = lvl + done;
     this.ctr.upgrades += done;
     this.recomputeParty();
@@ -1415,7 +1459,7 @@ export class GameIdle {
     }
     const levels = ids.map((id) => Math.max(1, this.ownedCompanions[id] ?? 1));
     const costToReach = (target: number): number =>
-      levels.reduce((sum, l) => sum + upgradeCostRange(l, Math.max(0, target - l)), 0);
+      levels.reduce((sum, l) => sum + companionCostRange(l, Math.max(0, target - l)), 0);
 
     let lo = Math.min(...levels);
     let hi = lo + 1;
@@ -1439,7 +1483,7 @@ export class GameIdle {
       let best = -1;
       let bestCost = Infinity;
       for (let i = 0; i < ids.length; i++) {
-        const c = upgradeCostAt(levels[i]);
+        const c = companionCostAt(levels[i]);
         if (c < bestCost) { bestCost = c; best = i; }
       }
       if (best < 0 || bestCost > rest) break;
@@ -2194,7 +2238,10 @@ export class GameIdle {
     const z = zoneOf(this.floor);
     const boss = kind === 'boss';
     const k = boss ? this.bossDef().kind : kind;
-    const hp = this.foeHpBase() * (FOE_HP_MUL[k] ?? 1) * (boss ? BAL.BOSS_HP_MUL : 1);
+    // Boss ăn thêm bậc thang riêng theo tầng — trong Tháp thì không, vì tháp
+    // phải là một phép thử có mốc cố định.
+    const late = boss && !this.trial ? this.bossLateMul() : { hp: 1, atk: 1 };
+    const hp = this.foeHpBase() * (FOE_HP_MUL[k] ?? 1) * (boss ? BAL.BOSS_HP_MUL * late.hp : 1);
     // Luật Bầy Đàn dựng ba boss cùng lúc — dồn hết vào làn 0 thì chúng chồng lên nhau.
     const ln = boss && !this.trial ? 0 : lane;
     const bd: BossDef | null = boss ? this.bossDef() : null;
@@ -2203,7 +2250,7 @@ export class GameIdle {
     this.enemies.push({
       uid: this.uid++, kind: k, boss,
       hp, maxHp: hp,
-      atk: this.foeAtkBase() * (FOE_ATK_MUL[k] ?? 1) * (boss ? BAL.BOSS_ATK_MUL : 1),
+      atk: this.foeAtkBase() * (FOE_ATK_MUL[k] ?? 1) * (boss ? BAL.BOSS_ATK_MUL * late.atk : 1),
       physRes: res.phys, magicRes: res.magic,
       regenPs: this.foeRegenPs(boss),
       ult: bd ? bd.ult : null,
@@ -2620,8 +2667,12 @@ export class GameIdle {
     this.ctr.downs += 1;
     h.hp = 0;
     h.act = 'dead'; h.actT = 0; h.actDur = 0.6;
-    h.respawnT = (h.isKael ? 5 : 6)
-      * this.synergy.respawnMul * Math.pow(0.88, this.relicLevel('revive'));
+    const cut = this.synergy.respawnMul * Math.pow(0.88, this.relicLevel('revive'));
+    // Kael luôn quay lại trong 1–3 giây: anh là nguồn sát thương chính và là
+    // thứ người chơi đang nhìn, nên màn hình không được phép trống lâu hơn thế.
+    h.respawnT = h.isKael
+      ? clamp(BAL.KAEL_RESPAWN * cut, BAL.KAEL_RESPAWN_MIN, BAL.KAEL_RESPAWN_MAX)
+      : BAL.COMPANION_RESPAWN * cut;
     this.burst(h.x, h.y - 60, 16, '#ff5a4a', 'spark');
     this.burst(h.x, h.y - 60, 9, '#8a8a98', 'smoke');
     sfx.hurt();
@@ -2630,7 +2681,7 @@ export class GameIdle {
     if (this.heroes.every((x) => x.dead)) {
       this.toast('Cả đội gục ngã... nhưng sẽ đứng dậy!', '#ff3b52');
       this.combo = 0;
-      for (const x of this.heroes) x.respawnT = Math.min(x.respawnT, 3);
+      for (const x of this.heroes) x.respawnT = Math.min(x.respawnT, BAL.WIPE_RESPAWN_MAX);
     }
   }
 
@@ -3262,8 +3313,34 @@ export class GameIdle {
   }
 
   // ---------- điều khiển ----------
+  /**
+   * Số mốc tua đang mở. ×4 là **phần thưởng cấp độ**, không phải nút bấm sẵn:
+   * phải tôi luyện Kael tới cấp `SPEED_X4_LEVEL` mới mở. Trước mốc đó vòng
+   * xoay chỉ chạy ×1 → ×2 → ×3, vì tua ×4 khi đội còn yếu nghĩa là boss ra
+   * chiêu nhanh hơn mắt đọc vạch báo trước — người chơi thua mà không hiểu vì sao.
+   */
+  speedUnlocked(): number {
+    return this.kaelLevel >= BAL.SPEED_X4_LEVEL ? SPEEDS.length : SPEEDS.length - 1;
+  }
+  /** Còn thiếu bao nhiêu cấp nữa thì mở ×4 (0 = đã mở). */
+  speedX4Need(): number { return Math.max(0, BAL.SPEED_X4_LEVEL - this.kaelLevel); }
+  /**
+   * Hệ số tua đang thật sự áp dụng. Luôn đọc qua đây thay vì `SPEEDS[idx]`:
+   * bản lưu cũ có thể mang sẵn `speedIdx = 3` từ thời ×4 còn mở tự do, và
+   * Thăng Hoa thì kéo cấp Kael tụt về 1 — cả hai trường hợp phải rơi lại về
+   * mốc cao nhất còn hợp lệ chứ không giữ ×4 lậu.
+   */
+  private curSpeed(): number {
+    return SPEEDS[Math.min(this.speedIdx, this.speedUnlocked() - 1)];
+  }
   cycleSpeed(): void {
-    this.speedIdx = (this.speedIdx + 1) % SPEEDS.length;
+    const open = this.speedUnlocked();
+    const next = (this.speedIdx + 1) % open;
+    // Vừa chạm mốc mà người chơi chưa biết: nói đúng một lần, ngay lúc họ bấm.
+    if (this.speedIdx + 1 >= open && this.speedX4Need() > 0) {
+      this.toast(`Tua ×4 mở ở cấp ${BAL.SPEED_X4_LEVEL} — còn ${this.speedX4Need()} cấp`, '#ffd23c');
+    }
+    this.speedIdx = next;
     sfx.click();
     this.save();
     this.pushMeta();
@@ -3335,7 +3412,7 @@ export class GameIdle {
   }
 
   // ---------- độ khó Vực Vô Tận ----------
-  /** Hard/Evil chỉ mở sau khi đã dọn trọn 100 tầng. */
+  /** Hard/Evil chỉ mở sau khi đã dọn trọn 200 tầng. */
   modesUnlocked(): boolean { return this.bestFloor >= TOTAL_FLOORS || this.victorySeen; }
   currentMode(): DungeonMode { return this.dungeonMode; }
   /**
@@ -3688,7 +3765,7 @@ export class GameIdle {
     cands = cands
       .filter((c) => !away.has(c.id))
       .sort((a, b) => this.compPower(b) - this.compPower(a));
-    // Ngoài 12 chỗ trên sân là đội dự bị — bốc từ đây trước.
+    // Ngoài 10 chỗ trên sân là đội dự bị — bốc từ đây trước.
     const bench = cands.slice(MAX_FIELD);
     // Hết dự bị mới đụng tới đội chính, và khi đó lấy người yếu nhất.
     const field = cands.slice(0, MAX_FIELD).reverse();
@@ -4465,13 +4542,14 @@ export class GameIdle {
       floor: this.floor, wave: this.wave, kills: this.kills, playTime: this.playTime,
       bestFloor: this.bestFloor,
       bond: this.bondInfo(),
-      speed: SPEEDS[this.speedIdx], muted: getMuted(), paused: this.paused, farmMode: this.farmMode,
+      speed: this.curSpeed(), muted: getMuted(), paused: this.paused, farmMode: this.farmMode,
+      speedMax: SPEEDS[this.speedUnlocked() - 1], speedX4Need: this.speedX4Need(),
       seals: this.seals, sealsPending: this.sealsPending(), sealMul: this.sealMul(),
       canPrestige: this.canPrestige(),
       ownedCompanions: { ...this.ownedCompanions },
       party: this.heroes.filter((h) => !h.isKael).map((h) => ({
         id: h.defId, name: h.def?.name ?? '?', rarity: h.def?.rarity ?? 'common', level: h.level,
-        power: Math.round(h.atk * h.aspd * 2 + h.maxHp * 0.2), pos: h.pos,
+        power: Math.round(h.atk * h.aspd * 2 + h.maxHp * 0.2), pos: h.pos, lane: h.lane,
         hpPct: h.dead ? 0 : clamp(h.hp / h.maxHp, 0, 1),
       })),
       ownedSkins: [...this.ownedSkins], equippedSkin: this.equippedSkin,
@@ -4544,7 +4622,7 @@ export class GameIdle {
     const ts = this.slowmo > 0 ? 0.35 : 1;
     if (this.slowmo > 0) this.slowmo -= dt;
     if (this.ultT > 0) this.ultT -= dt;
-    const wdt = dt * ts * SPEEDS[this.speedIdx];
+    const wdt = dt * ts * this.curSpeed();
     if (this.state === 'playing') this.updateWorld(wdt, dt);
     else this.updateAmbient(dt);
     this.draw();
@@ -4817,8 +4895,13 @@ export class GameIdle {
           else this.heroShoot(h);
         }
         if (h.actT >= h.actDur) {
-          if (h.act === 'dead') { h.vx = 0; return; }
-          h.act = 'idle';
+          // Dáng nằm giữ nguyên cho tới lúc hồi sinh — nhưng KHÔNG được thoát
+          // sớm khỏi vòng lặp ở đây. Trước đây nhánh này `return`, nên ngay khi
+          // hoạt ảnh gục ngã (0.6s) chạy xong thì đồng hồ `respawnT` bên dưới
+          // không bao giờ được trừ nữa: nhân vật biến mất vĩnh viễn cho tới khi
+          // một thao tác khác (nâng cấp, đổi đội hình…) dựng lại toàn đội.
+          if (h.act === 'dead') h.vx = 0;
+          else h.act = 'idle';
         }
       }
 
@@ -5159,7 +5242,7 @@ export class GameIdle {
       if (counts[lane] === 0) continue;
       const y = LANE_Y[lane] + 3;
       const right = LANE_ANCHOR[lane] + 30;
-      const left = LANE_ANCHOR[lane] - (LANE_CAP - 1) * LANE_GAP[lane] - 30;
+      const left = LANE_ANCHOR[lane] - (LANE_CAP[lane] - 1) * LANE_GAP[lane] - 30;
       const pulse = 0.34 + 0.1 * (Math.sin(this.globalT * 1.6 + lane) > 0 ? 1 : 0);
       const span = right - left;
       ctx.fillStyle = LANE_TINT[lane];

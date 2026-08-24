@@ -32,46 +32,50 @@ const cloth = (amount: number): DailyReward => ({ kind: 'cloth', amount });
 const item = (amount: number): DailyReward => ({ kind: 'item', amount });
 
 /**
- * Lịch 30 ngày.
+ * Lịch 30 ngày — bảng thưởng đã được nâng mạnh so với bản đầu.
  *
- * Ba trục cân bằng:
- * - Mảnh Trang Phục rơi đúng 10 ô (ngày 3, 6, 9 … 30) → đi đủ một tháng ghép
- *   trọn một bộ, không sớm hơn một ngày nào.
- * - Ngọc cộng dồn 3.930 cho cả tháng, tương đương ~36 lượt quay đơn — hơn một
- *   lượt mỗi ngày, đủ để thấy đáng nhưng không thay được việc cày.
- * - Vàng luôn tính theo nhịp farm hiện tại nên không lỗi thời ở tầng sâu.
+ * Bốn trục cân bằng:
+ * - Mảnh Trang Phục vẫn rơi đúng 10 ô (ngày 3, 6, 9 … 30) → đi đủ một tháng
+ *   ghép trọn một bộ, không sớm hơn một ngày nào. Đây là bất biến, và dòng
+ *   kiểm tra ở cuối tệp sẽ hét lên nếu ai đó lỡ tay đổi.
+ * - Ngọc cộng dồn ~8.400 cho cả tháng (trước là 3.930) — gần gấp đôi, đủ để
+ *   một tháng đi đều đổi được một mốc thật trong Đài Triệu Hồi.
+ * - Mảnh Vũ Khí dày hơn và có thêm bậc Huyền Thoại ở hai mốc cuối: người đi
+ *   đủ tháng phải thấy mình bỏ xa người đăng nhập rời rạc.
+ * - Vàng luôn tính theo nhịp farm hiện tại nên không lỗi thời ở tầng sâu; số
+ *   phút quy đổi cũng được kéo dài theo, vì hầm ngục nay sâu 200 tầng.
  */
 export const DAILY_CALENDAR: DailyDay[] = [
-  { day: 1, rewards: [gem(60)] },
-  { day: 2, rewards: [gold(6)] },
-  { day: 3, rewards: [cloth(1), gem(40)] },
-  { day: 4, rewards: [gem(90)] },
-  { day: 5, rewards: [wshard(1, 'rare')] },
-  { day: 6, rewards: [cloth(1), gold(8)] },
-  { day: 7, rewards: [gem(260), wshard(2, 'rare')], big: true },
-  { day: 8, rewards: [gold(10)] },
-  { day: 9, rewards: [cloth(1), gem(70)] },
-  { day: 10, rewards: [wshard(2, 'rare')] },
-  { day: 11, rewards: [gem(110)] },
-  { day: 12, rewards: [cloth(1), gold(12)] },
-  { day: 13, rewards: [wshard(1, 'epic')] },
-  { day: 14, rewards: [gem(380), item(1)], big: true },
-  { day: 15, rewards: [cloth(1), gem(90)] },
-  { day: 16, rewards: [gold(16)] },
-  { day: 17, rewards: [wshard(2, 'rare')] },
-  { day: 18, rewards: [cloth(1), gem(130)] },
-  { day: 19, rewards: [gem(150)] },
-  { day: 20, rewards: [wshard(2, 'epic')] },
-  { day: 21, rewards: [cloth(1), gem(460)], big: true },
-  { day: 22, rewards: [gold(22)] },
-  { day: 23, rewards: [gem(170)] },
-  { day: 24, rewards: [cloth(1), wshard(2, 'epic')] },
-  { day: 25, rewards: [gem(200)] },
-  { day: 26, rewards: [gold(26)] },
-  { day: 27, rewards: [cloth(1), gem(220)] },
-  { day: 28, rewards: [gem(600), wshard(3, 'epic')], big: true },
-  { day: 29, rewards: [gold(30), item(1)] },
-  { day: 30, rewards: [cloth(1), gem(900), wshard(2, 'legendary')], big: true },
+  { day: 1, rewards: [gem(120)] },
+  { day: 2, rewards: [gold(12)] },
+  { day: 3, rewards: [cloth(1), gem(90)] },
+  { day: 4, rewards: [gem(170)] },
+  { day: 5, rewards: [wshard(2, 'rare'), gem(80)] },
+  { day: 6, rewards: [cloth(1), gold(16)] },
+  { day: 7, rewards: [gem(520), wshard(3, 'rare'), item(1)], big: true },
+  { day: 8, rewards: [gold(20)] },
+  { day: 9, rewards: [cloth(1), gem(150)] },
+  { day: 10, rewards: [wshard(3, 'rare'), gem(120)] },
+  { day: 11, rewards: [gem(220)] },
+  { day: 12, rewards: [cloth(1), gold(24)] },
+  { day: 13, rewards: [wshard(2, 'epic')] },
+  { day: 14, rewards: [gem(760), item(2), wshard(2, 'epic')], big: true },
+  { day: 15, rewards: [cloth(1), gem(190)] },
+  { day: 16, rewards: [gold(32)] },
+  { day: 17, rewards: [wshard(3, 'rare'), gem(140)] },
+  { day: 18, rewards: [cloth(1), gem(260)] },
+  { day: 19, rewards: [gem(300), item(1)] },
+  { day: 20, rewards: [wshard(3, 'epic')] },
+  { day: 21, rewards: [cloth(1), gem(920), wshard(1, 'legendary')], big: true },
+  { day: 22, rewards: [gold(44)] },
+  { day: 23, rewards: [gem(340)] },
+  { day: 24, rewards: [cloth(1), wshard(3, 'epic'), gem(200)] },
+  { day: 25, rewards: [gem(400), item(1)] },
+  { day: 26, rewards: [gold(52)] },
+  { day: 27, rewards: [cloth(1), gem(440)] },
+  { day: 28, rewards: [gem(1_200), wshard(4, 'epic'), item(2)], big: true },
+  { day: 29, rewards: [gold(60), item(2)] },
+  { day: 30, rewards: [cloth(1), gem(1_800), wshard(3, 'legendary'), item(2)], big: true },
 ];
 
 export const DAILY_CYCLE_DAYS = DAILY_CALENDAR.length;

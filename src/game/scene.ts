@@ -50,7 +50,7 @@ export interface ZoneTheme {
 }
 
 /**
- * 10 vùng cho 100 tầng — cứ 10 tầng đổi cảnh một lần.
+ * 10 vùng, xoay vòng suốt 200 tầng — cứ 10 tầng đổi cảnh một lần.
  *
  * Tên vùng giữ nguyên theo cốt truyện, nhưng bảng màu được kéo sáng lên rõ
  * rệt: kiểu Stardew vẫn có hang tối, chỉ là tối theo hướng tím-lam ấm chứ

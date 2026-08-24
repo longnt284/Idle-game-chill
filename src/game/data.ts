@@ -23,27 +23,45 @@ export function fmt(n: number): string {
 }
 
 // ---------- cấu trúc tầng ----------
-export const TOTAL_FLOORS = 100;
+/**
+ * Hầm ngục cốt truyện dài **200 tầng** (trước đây 100). Vực Vô Tận chỉ mở ra
+ * SAU mốc này, nên toàn bộ nhánh `endlessMul`/`modeFoeMul` của engine tự động
+ * lùi theo — không có chỗ nào trong game hard-code con số 100 nữa.
+ */
+export const TOTAL_FLOORS = 200;
 export const WAVES_PER_FLOOR = 7;
 export const MAX_PARTY = 50;
-/** Số đồng hành đứng trực tiếp trên sân; số còn lại thành đội tiếp viện. */
-export const MAX_FIELD = 12;
+/**
+ * Số đồng hành đứng trực tiếp trên sân; số còn lại thành đội tiếp viện.
+ * 12 → **10**, và mười chỗ đó bị chia cứng theo hàng (xem `LANE_CAP` trong
+ * engine): hàng đầu 4, hàng giữa 3, hàng sau 3. Nhờ vậy "mang ai ra trận"
+ * không còn là xếp theo lực chiến nữa mà là bài toán vị trí.
+ */
+export const MAX_FIELD = 10;
 
 /** Tầng 1–30 mỗi tầng một boss; từ 31 trở đi cứ 10 tầng một boss. */
 export function hasBossOnFloor(floorIdx: number): boolean {
   return floorIdx < 30 ? true : floorIdx % 10 === 9;
 }
+/** Số boss "chặng sau" (tầng 31–200) — dùng để xoay vòng ở Vực Vô Tận. */
+export const LATE_BOSS_COUNT = (TOTAL_FLOORS - 30) / 10;
 export function bossIndexForFloor(floorIdx: number): number {
   if (floorIdx < 30) return floorIdx;
   if (floorIdx < TOTAL_FLOORS) return 30 + Math.floor((floorIdx - 30) / 10);
-  return 30 + ((floorIdx - 30) % 7);
+  // Vực Vô Tận xoay lại toàn bộ dàn boss chặng sau, không chỉ bảy con đầu.
+  return 30 + ((floorIdx - TOTAL_FLOORS) % LATE_BOSS_COUNT);
 }
 export function floorNameOf(floorIdx: number): string {
   if (floorIdx < FLOOR_NAMES.length) return FLOOR_NAMES[floorIdx];
   return `Vực Vô Tận ${floorIdx - FLOOR_NAMES.length + 1}`;
 }
-/** Sau khi qua tầng (index) → mở chương truyện tương ứng. */
-export const STORY_AFTER: Record<number, number> = { 9: 1, 19: 2, 28: 3, 39: 4, 69: 5, 89: 6 };
+/**
+ * Sau khi qua tầng (index) → mở chương truyện tương ứng.
+ * Hai mốc cuối (129, 179) là hai chương mới của chặng 101–200.
+ */
+export const STORY_AFTER: Record<number, number> = {
+  9: 1, 19: 2, 28: 3, 39: 4, 69: 5, 89: 6, 129: 7, 179: 8,
+};
 
 // ---------- độ hiếm ----------
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
@@ -359,7 +377,7 @@ export const SKINS: SkinDef[] = [
     id: 'celestial', name: 'Thiên Hà Chấp Kiếm', desc: 'Vải áo là một mảnh trời đêm bị cắt rời và may lại.', source: 'login',
     look: { hair: '#cfe8ff', outfit: '#1b1b52', outfit2: '#0b0b28', skin: '#efe2f2', eyes: '#a8f0ff', hairStyle: 'wild', weapon: 'greatsword', accessory: 'halo', cape: '#2e2a86', aura: '#c0a8ff' },
   },
-  // ---- bốn bộ chỉ bán ở Cửa Hàng: càng đắt hiệu ứng càng dày ----
+  // ---- mười bộ chỉ bán ở Cửa Hàng: càng đắt hiệu ứng càng dày ----
   {
     id: 'ember', name: 'Viêm Chủ Bất Diệt', desc: 'Tro tàn không rơi xuống — chúng bay lên theo anh.', source: 'shop',
     look: {
@@ -386,6 +404,49 @@ export const SKINS: SkinDef[] = [
     look: {
       hair: '#f4e6ff', outfit: '#2a0e3a', outfit2: '#12041c', skin: '#e6d4f0', eyes: '#ff4fd8',
       hairStyle: 'wild', weapon: 'scythe', accessory: 'halo', cape: '#4a0e5e', aura: '#d24bff', skinFx: 4,
+    },
+  },
+  // ---- sáu bộ mở thêm: kéo dài đường tiêu Vàng/Ngọc của chặng 101–200 ----
+  {
+    id: 'verdant', name: 'Thanh Mộc Chiến Thần', desc: 'Rễ cây quấn quanh giáp, mỗi bước đi mọc lên một mầm.', source: 'shop',
+    look: {
+      hair: '#c8f08a', outfit: '#1e4a2c', outfit2: '#0c2416', skin: '#e8d0a8', eyes: '#7dff5a',
+      hairStyle: 'long', weapon: 'spear', accessory: 'ears', cape: '#2e6e3a', aura: '#7dff5a', skinFx: 2,
+    },
+  },
+  {
+    id: 'sanguine', name: 'Huyết Tế Giáo Chủ', desc: 'Máu không rơi khỏi lưỡi kiếm — nó chảy ngược vào giáp.', source: 'shop',
+    look: {
+      hair: '#ffd8e0', outfit: '#4e0a18', outfit2: '#22030a', skin: '#e0b0a0', eyes: '#ff2a4a',
+      hairStyle: 'long', weapon: 'scythe', accessory: 'horns', cape: '#7a0c1e', aura: '#ff3b52', skinFx: 3,
+    },
+  },
+  {
+    id: 'aurum', name: 'Hoàng Kim Thánh Đế', desc: 'Vàng ròng nguyên khối, nặng tới mức chỉ anh nhấc nổi.', source: 'shop',
+    look: {
+      hair: '#fff2c0', outfit: '#c9a12a', outfit2: '#7a5c0e', skin: '#f0d0a8', eyes: '#fff27a',
+      hairStyle: 'short', weapon: 'greatsword', accessory: 'crown', cape: '#e8c34a', aura: '#ffd23c', skinFx: 3,
+    },
+  },
+  {
+    id: 'eclipse', name: 'Thực Nhật Chi Chủ', desc: 'Nửa giáp ăn ánh sáng, nửa giáp trả lại bóng tối.', source: 'shop',
+    look: {
+      hair: '#e8e8f8', outfit: '#14142a', outfit2: '#08080f', skin: '#e6dcf0', eyes: '#ffb43c',
+      hairStyle: 'wild', weapon: 'twinblade', accessory: 'halo', cape: '#2a1a4a', aura: '#ffb43c', skinFx: 4,
+    },
+  },
+  {
+    id: 'abyssking', name: 'Thâm Uyên Long Đế', desc: 'Vảy của thứ ngủ dưới đáy, khâu lên bằng gân của chính nó.', source: 'shop',
+    look: {
+      hair: '#8ff0e0', outfit: '#0e3a4a', outfit2: '#041820', skin: '#d8ecf0', eyes: '#3fe0b0',
+      hairStyle: 'hood', weapon: 'hammer', accessory: 'horns', cape: '#0a5a66', aura: '#3fe0b0', skinFx: 4,
+    },
+  },
+  {
+    id: 'genesis', name: 'Khởi Nguyên Chấp Kiếm', desc: 'Bộ giáp cuối cùng — dệt từ chính thứ đã khắc Dấu Ấn lên cổ anh.', source: 'shop',
+    look: {
+      hair: '#ffffff', outfit: '#f0e8ff', outfit2: '#9a8ac8', skin: '#fff2e8', eyes: '#ffffff',
+      hairStyle: 'wild', weapon: 'greatsword', accessory: 'halo', cape: '#c9b8ff', aura: '#ffffff', skinFx: 5,
     },
   },
   // ---- chỉ đổi bằng Huy Hiệu Tháp Thử Thách ----
@@ -638,7 +699,7 @@ export interface ShopEntry {
   desc: string;
   gold: number;
   gems: number;
-  /** Bậc hiệu ứng 1–4. */
+  /** Bậc hiệu ứng 1–5. */
   fx: number;
   color: string;
   /** Chỉ mở bán sau khi đã chinh phục Tà Vực (Evil). */
@@ -665,12 +726,24 @@ export const WEAPON_SKINS_DEF: WeaponSkinDef[] = [
   { id: 'ws_frost', name: 'Băng Thiên Chi Nhận', edge: '#5ac8ff', core: '#e8faff', element: 'frost', fx: 2 },
   { id: 'ws_storm', name: 'Lôi Ngục Chi Nhận', edge: '#b9a8ff', core: '#fbf4ff', element: 'storm', fx: 3 },
   { id: 'ws_chaos', name: 'Hỗn Mang Chi Nhận', edge: '#ff4fd8', core: '#fff0fb', element: 'chaos', fx: 4 },
+  // ---- sáu lớp phủ mở thêm ----
+  { id: 'ws_verdant', name: 'Thanh Mộc Chi Nhận', edge: '#7dff5a', core: '#eaffdd', element: 'ember', fx: 2 },
+  { id: 'ws_sanguine', name: 'Huyết Tế Chi Nhận', edge: '#ff2a4a', core: '#ffdde3', element: 'ember', fx: 3 },
+  { id: 'ws_aurum', name: 'Hoàng Kim Chi Nhận', edge: '#ffd23c', core: '#fff6d0', element: 'storm', fx: 3 },
+  { id: 'ws_eclipse', name: 'Thực Nhật Chi Nhận', edge: '#ffb43c', core: '#2a1a4a', element: 'chaos', fx: 4 },
+  { id: 'ws_abyss', name: 'Thâm Uyên Chi Nhận', edge: '#3fe0b0', core: '#e0fff6', element: 'frost', fx: 4 },
+  { id: 'ws_genesis', name: 'Khởi Nguyên Chi Nhận', edge: '#ffffff', core: '#f0e8ff', element: 'storm', fx: 5 },
   // Chỉ đổi bằng Huy Hiệu — không bán ở Cửa Hàng.
   { id: 'ws_trial', name: 'Vô Danh Chi Nhận', edge: '#dfeaff', core: '#ffffff', element: 'chaos', fx: 5 },
 ];
 export const weaponSkinById = (id: string | null | undefined): WeaponSkinDef | undefined =>
   (id ? WEAPON_SKINS_DEF.find((w) => w.id === id) : undefined);
 
+/**
+ * Mười trang phục và mười lớp phủ vũ khí, xếp theo giá tăng dần.
+ * Bốn món đầu mỗi bên là bảng giá cũ giữ nguyên — người đã mua không bị thiệt;
+ * sáu món mới nối tiếp phía trên, đủ dài để nuôi cả chặng 101–200.
+ */
 export const SHOP_ITEMS: ShopEntry[] = [
   // ---- trang phục Kael ----
   {
@@ -679,9 +752,19 @@ export const SHOP_ITEMS: ShopEntry[] = [
     gold: 260_000, gems: 3_000, fx: 1, color: '#ff7a3c',
   },
   {
+    id: 'verdant', kind: 'hero', name: 'Thanh Mộc Chiến Thần',
+    desc: 'Vòng rễ xanh dưới chân, phấn lá bay quanh thân.',
+    gold: 700_000, gems: 5_000, fx: 2, color: '#7dff5a',
+  },
+  {
     id: 'frostmourn', kind: 'hero', name: 'Tuyết Tang Đế Quân',
     desc: 'Vòng sương dưới chân, tinh thể băng xoay quanh thân.',
     gold: 1_400_000, gems: 9_000, fx: 2, color: '#8cdcff',
+  },
+  {
+    id: 'sanguine', kind: 'hero', name: 'Huyết Tế Giáo Chủ',
+    desc: 'Trận đồ máu hai tầng, giọt huyết bay ngược lên theo mỗi nhát chém.',
+    gold: 3_000_000, gems: 14_000, fx: 3, color: '#ff3b52',
   },
   {
     id: 'stormcrown', kind: 'hero', name: 'Lôi Đế Đăng Cơ',
@@ -689,9 +772,29 @@ export const SHOP_ITEMS: ShopEntry[] = [
     gold: 7_000_000, gems: 26_000, fx: 3, color: '#a8b4ff',
   },
   {
+    id: 'aurum', kind: 'hero', name: 'Hoàng Kim Thánh Đế',
+    desc: 'Bụi vàng rơi quanh giáp, trận đồ kim sắc và lưu ảnh mỗi đòn.',
+    gold: 15_000_000, gems: 45_000, fx: 3, color: '#ffd23c',
+  },
+  {
     id: 'chaoslord', kind: 'hero', name: 'Hỗn Mang Chi Chủ',
     desc: 'Trận đồ ba tầng, hào quang gãy vỡ, lưu ảnh kép và cột sáng mỗi lần chém.',
     gold: 34_000_000, gems: 78_000, fx: 4, color: '#d24bff', evilOnly: true,
+  },
+  {
+    id: 'eclipse', kind: 'hero', name: 'Thực Nhật Chi Chủ',
+    desc: 'Vành nhật thực treo sau lưng, hào quang chia đôi sáng — tối.',
+    gold: 70_000_000, gems: 130_000, fx: 4, color: '#ffb43c',
+  },
+  {
+    id: 'abyssking', kind: 'hero', name: 'Thâm Uyên Long Đế',
+    desc: 'Vảy rồng phát lân quang, xoáy nước đen cuộn dưới chân.',
+    gold: 150_000_000, gems: 220_000, fx: 4, color: '#3fe0b0',
+  },
+  {
+    id: 'genesis', kind: 'hero', name: 'Khởi Nguyên Chấp Kiếm',
+    desc: 'Bậc hiệu ứng cao nhất: bốn vòng trận, lưu ảnh ba lớp, cột sáng trắng mỗi nhát.',
+    gold: 400_000_000, gems: 500_000, fx: 5, color: '#ffffff', evilOnly: true,
   },
   // ---- skin vũ khí ----
   {
@@ -700,9 +803,19 @@ export const SHOP_ITEMS: ShopEntry[] = [
     gold: 190_000, gems: 2_400, fx: 1, color: '#ff7a3c',
   },
   {
+    id: 'ws_verdant', kind: 'weapon', name: 'Thanh Mộc Chi Nhận',
+    desc: 'Lưỡi phủ rêu sống, mầm non bật ra mỗi lần chạm.',
+    gold: 520_000, gems: 4_000, fx: 2, color: '#7dff5a',
+  },
+  {
     id: 'ws_frost', kind: 'weapon', name: 'Băng Thiên Chi Nhận',
     desc: 'Lưỡi phủ băng, mảnh tuyết vỡ ra mỗi nhát.',
     gold: 1_000_000, gems: 7_000, fx: 2, color: '#5ac8ff',
+  },
+  {
+    id: 'ws_sanguine', kind: 'weapon', name: 'Huyết Tế Chi Nhận',
+    desc: 'Lưỡi rỉ máu, vệt chém đọng lại thành vũng đỏ.',
+    gold: 2_200_000, gems: 11_000, fx: 3, color: '#ff2a4a',
   },
   {
     id: 'ws_storm', kind: 'weapon', name: 'Lôi Ngục Chi Nhận',
@@ -710,9 +823,29 @@ export const SHOP_ITEMS: ShopEntry[] = [
     gold: 4_800_000, gems: 20_000, fx: 3, color: '#b9a8ff',
   },
   {
+    id: 'ws_aurum', kind: 'weapon', name: 'Hoàng Kim Chi Nhận',
+    desc: 'Lưỡi dát vàng, bụi kim rơi chậm sau mỗi đường chém.',
+    gold: 11_000_000, gems: 34_000, fx: 3, color: '#ffd23c',
+  },
+  {
     id: 'ws_chaos', kind: 'weapon', name: 'Hỗn Mang Chi Nhận',
     desc: 'Lưỡi nứt ra ánh sáng, ba lớp vệt chém chồng nhau.',
     gold: 23_000_000, gems: 62_000, fx: 4, color: '#ff4fd8', evilOnly: true,
+  },
+  {
+    id: 'ws_eclipse', kind: 'weapon', name: 'Thực Nhật Chi Nhận',
+    desc: 'Lưỡi sáng viền, lõi tối đen — vệt chém để lại một vành nhật thực.',
+    gold: 50_000_000, gems: 105_000, fx: 4, color: '#ffb43c',
+  },
+  {
+    id: 'ws_abyss', kind: 'weapon', name: 'Thâm Uyên Chi Nhận',
+    desc: 'Lưỡi phát lân quang, hơi lạnh đọng thành sương quanh thân kiếm.',
+    gold: 105_000_000, gems: 175_000, fx: 4, color: '#3fe0b0',
+  },
+  {
+    id: 'ws_genesis', kind: 'weapon', name: 'Khởi Nguyên Chi Nhận',
+    desc: 'Bậc hiệu ứng cao nhất: lưỡi trắng thuần, quầng sáng dày và bốn lớp vệt chém.',
+    gold: 280_000_000, gems: 400_000, fx: 5, color: '#ffffff', evilOnly: true,
   },
 ];
 export const shopEntryById = (id: string): ShopEntry | undefined => SHOP_ITEMS.find((s) => s.id === id);
@@ -934,6 +1067,17 @@ export const FLOOR_NAMES = [
   'Điện Lửa Tàn', 'Ruộng Xương Trắng', 'Tháp Nghiêng', 'Đầm Lầy Sôi', 'Hầm Mộ Vua', 'Cổng Sừng Quỷ', 'Phòng Giam Thần', 'Hành Lang Gai Nhọn', 'Vực Sấm Rền', 'Điện Phán Xét',
   'Bến Đò Âm', 'Rừng Mắt Mở', 'Đồi Than Hồng', 'Cầu Hồn Vượt', 'Thung Lũng Quên', 'Cổng Trăng Máu', 'Điện Sương Mù', 'Hang Đom Đóm Ma', 'Bậc Vĩnh Biệt', 'Ngai Hư Không',
   'Cổng Hỗn Mang', 'Hành Lang Lưỡi', 'Phòng Ký Ức', 'Vực Phản Bội', 'Cầu Định Mệnh', 'Điện Tro Tàn', 'Hang Thần Chết', 'Lối Cuối Cùng', 'Bậc Thăng Thiên', 'Ngai Chúa Tể',
+  // ---- chặng 101–200: dưới Ngai Chúa Tể vẫn còn một trăm tầng nữa ----
+  'Đáy Của Đáy', 'Hầm Xương Thần', 'Lò Rèn Bỏ Hoang', 'Cầu Treo Ngược', 'Điện Không Trần', 'Hang Thở Dài', 'Ruộng Kiếm Gãy', 'Vực Nuốt Tiếng', 'Bậc Đá Chảy', 'Cổng Thứ Hai',
+  'Sông Tro Trôi Ngược', 'Nhà Nguyện Sụp', 'Đầm Lầy Thịt', 'Hầm Kén Trứng', 'Thư Viện Không Chữ', 'Phòng Trăm Cửa', 'Chuông Không Tiếng', 'Lò Nung Hồn', 'Vực Gọi Tên', 'Điện Vô Chủ',
+  'Thềm Trăng Vỡ', 'Rừng Rễ Sống', 'Sa Mạc Thủy Tinh', 'Biển Dựng Đứng', 'Thành Phố Lộn Ngược', 'Cổng Sao Chết', 'Điện Gió Nghẹn', 'Lối Đi Tự Xoá', 'Bậc Thang Gãy Đôi', 'Ngai Bỏ Trống',
+  'Hầm Tro Nguội', 'Cột Trụ Biết Đau', 'Động Muối Đen', 'Suối Máu Ngược Dòng', 'Cầu Xương Sườn', 'Vườn Tượng Khóc', 'Phòng Không Thời Gian', 'Hang Nghìn Mắt', 'Lối Mòn Vòng Tròn', 'Cổng Trời Thứ Hai',
+  'Điện Lửa Xanh', 'Ruộng Đầu Lâu', 'Tháp Chôn Ngược', 'Đầm Lầy Sôi Trào', 'Hầm Mộ Thần', 'Cổng Sừng Gãy', 'Phòng Giam Vĩnh Cửu', 'Hành Lang Nghìn Lưỡi', 'Vực Sấm Câm', 'Điện Xử Trảm',
+  'Bến Đò Không Người', 'Rừng Mắt Nhắm', 'Đồi Than Nguội', 'Cầu Hồn Đứt', 'Thung Lũng Nhớ', 'Cổng Trăng Tắt', 'Điện Sương Máu', 'Hang Đom Đóm Chết', 'Bậc Vĩnh Kiếp', 'Ngai Hư Vô Thứ Hai',
+  'Vực Không Đáy', 'Hành Lang Nuốt Bóng', 'Phòng Ký Ức Giả', 'Vực Thề Gãy', 'Cầu Vô Định', 'Điện Tro Sống', 'Hang Tử Thần Ngủ', 'Lối Không Lối', 'Bậc Rơi Ngược', 'Ngai Kẻ Thứ Hai',
+  'Cổng Bàn Tay Thứ Ba', 'Hầm Nhịp Tim', 'Điện Máu Đông', 'Hang Da Thịt', 'Hành Lang Phổi', 'Giếng Tủy Sống', 'Vườn Mạch Máu', 'Cầu Gân Căng', 'Ngục Lồng Ngực', 'Điện Trái Tim Thần',
+  'Bờ Vực Cuối', 'Nhà Thờ Không Thần', 'Hầm Thề Nguyền', 'Đầm Lầy Ký Ức', 'Thư Viện Kết Cục', 'Phòng Gương Thật', 'Chuông Báo Tử', 'Lò Mổ Thần Linh', 'Vực Khóc Cuối', 'Điện Bàn Tay Thứ Tư',
+  'Thềm Vô Thủy', 'Rừng Cây Xương Sống', 'Sa Mạc Không Bóng', 'Biển Trắng Xoá', 'Thành Phố Chưa Sinh', 'Cổng Khởi Nguyên', 'Điện Vô Ngôn', 'Hành Lang Cuối Cùng Thật', 'Bậc Thang Về Trời', 'NGAI KHỞI NGUYÊN',
 ];
 
 export type BossKind = 'knight' | 'ogre' | 'lich' | 'demon' | 'queen';
@@ -1027,7 +1171,7 @@ export const BOSSES: BossDef[] = [
   { name: 'Null Kẻ Vô Danh', kind: 'knight', ult: 'voidgaze', ultName: 'Xoá Tên' },
   { name: 'Omega Hộ Vệ Ngai', kind: 'knight', ult: 'quake', ultName: 'Chấn Ngai' },
   { name: 'VÔ DIỆN THẦN — Bàn Tay Trái', kind: 'demon', ult: 'inferno', ultName: 'Bàn Tay Bốc Cháy' },
-  // ---- boss cuối và vòng lặp Vực Vô Tận ----
+  // ---- tầng 40–100: cứ mười tầng một con ----
   { name: 'VEXAL — Chúa Tể Vực Sâu', kind: 'demon', ult: 'eclipse', ultName: 'Vực Nuốt Ánh Sáng' },
   { name: 'CARMILLA — Huyết Nữ Hoàng', kind: 'queen', ult: 'bloodrite', ultName: 'Vũ Hội Máu' },
   { name: 'ZERATH — Kẻ Nuốt Sao', kind: 'lich', ult: 'meteorrain', ultName: 'Thiên Hà Sụp' },
@@ -1035,6 +1179,17 @@ export const BOSSES: BossDef[] = [
   { name: 'ARCHON — Thẩm Phán Lửa', kind: 'knight', ult: 'inferno', ultName: 'Hoả Đình Phán Xử' },
   { name: 'NYX — Hình Hài Vô Định', kind: 'demon', ult: 'voidgaze', ultName: 'Nhìn Thẳng Vào Hư Vô' },
   { name: 'CHÚA TỂ HỖN MANG — Khởi Nguồn', kind: 'demon', ult: 'plague', ultName: 'Hỗn Mang Ăn Mòn' },
+  // ---- tầng 110–200: chặng mới, và con cuối cùng đóng lại cả hai trăm tầng ----
+  { name: 'THANATOS — Kẻ Gác Đáy Của Đáy', kind: 'knight', ult: 'judgment', ultName: 'Bản Án Không Kháng' },
+  { name: 'SILVANUS — Rễ Sống Nghìn Năm', kind: 'lich', ult: 'swarm', ultName: 'Rễ Nảy Mầm' },
+  { name: 'ASTRAEA — Nữ Thần Sao Chết', kind: 'queen', ult: 'meteorrain', ultName: 'Mưa Sao Tang Lễ' },
+  { name: 'GORVATH — Cột Trụ Biết Đau', kind: 'ogre', ult: 'quake', ultName: 'Trụ Trời Đổ' },
+  { name: 'AZRAEL — Lưỡi Hái Lửa Xanh', kind: 'knight', ult: 'inferno', ultName: 'Hoả Táng' },
+  { name: 'MNEMOS — Kẻ Ăn Ký Ức', kind: 'lich', ult: 'soulchain', ultName: 'Xích Ký Ức' },
+  { name: 'THE HEART — Trái Tim Thần Còn Đập', kind: 'demon', ult: 'bloodrite', ultName: 'Nhịp Đập Cuối' },
+  { name: 'ORACLE — Bàn Tay Thứ Tư', kind: 'queen', ult: 'voidgaze', ultName: 'Mắt Nhìn Xuyên Số Mệnh' },
+  { name: 'GLACIUS — Vô Ngôn Chi Chủ', kind: 'lich', ult: 'frostgrave', ultName: 'Im Lặng Đóng Băng' },
+  { name: 'KHỞI NGUYÊN — Bàn Tay Thứ Năm', kind: 'demon', ult: 'rend', ultName: 'Xé Toạc Định Mệnh' },
 ];
 export const bossUltOf = (b: BossDef): BossUltDef => BOSS_ULTS[b.ult];
 
@@ -1180,13 +1335,33 @@ export const BAL = {
   FOE_POWER_MUL: 1.5,
   /**
    * Sát thương quái cộng dồn **tuyến tính** theo tầng, chồng lên đường cong
-   * nhân sẵn có: mỗi tầng +1.2%, tối đa +250%.
+   * nhân sẵn có: mỗi tầng +1.8%, tối đa +450%.
    * Đây là câu trả lời cho việc càng về sau đội hình càng bền: máu quái vốn
    * đã tăng nhanh hơn sát thương, nên nếu không có nhánh này thì tầng 80 chỉ
    * là tầng 40 kéo dài — quái cắn không đau, chỉ lâu chết.
    */
-  FOE_LATE_ATK_PER_FLOOR: 0.012,
-  FOE_LATE_ATK_CAP: 2.5,
+  FOE_LATE_ATK_PER_FLOOR: 0.018,
+  FOE_LATE_ATK_CAP: 4.5,
+  /**
+   * ---------- ĐƯỜNG CONG CHẶNG SAU ----------
+   * Vấn đề đang sửa: mười lăm tầng đầu vừa tay, nhưng càng xuống sâu càng dễ.
+   * Lý do là các nguồn nhân sức mạnh của người chơi (Thăng Hoa, Ngọc Khảm, vũ
+   * khí, vật phẩm, Liên Kết) cộng dồn nhanh hơn `FOE_HP_RATE` — mà đó là một
+   * khoản lời **cố định theo thời gian chơi**, không phải theo tầng.
+   *
+   * Nên câu trả lời cũng phải bám theo TẦNG chứ không theo đợt: từ
+   * `FOE_LATE_FLOOR` trở đi, mỗi tầng nhân thêm `FOE_LATE_HP_RATE` vào máu và
+   * `FOE_LATE_ATK_RATE` vào sát thương. Mười lăm tầng đầu không đụng tới một
+   * con số nào, tầng 100 nặng thêm khoảng ×2.8 máu, tầng 200 khoảng ×9.
+   *
+   * Hai trần tồn tại để Vực Vô Tận (đã có `ENDLESS_RATE` ×2 mỗi tầng) không bị
+   * nhân chồng hai lần thành bất khả thi.
+   */
+  FOE_LATE_FLOOR: 15,
+  FOE_LATE_HP_RATE: 1.012,
+  FOE_LATE_HP_CAP: 10,
+  FOE_LATE_ATK_RATE: 1.009,
+  FOE_LATE_ATK_RATE_CAP: 6,
   /**
    * Từ tầng này trở đi quái bắt đầu **tự hồi máu**, và mỗi tầng hồi nhanh
    * thêm một chút. Đây là bộ lọc DPS: đội chỉ có máu mà thiếu sát thương sẽ
@@ -1195,8 +1370,8 @@ export const BAL = {
   FOE_REGEN_FLOOR: 20,
   /** Máu hồi mỗi giây (tỉ lệ máu tối đa) cộng thêm cho mỗi tầng vượt mốc trên. */
   FOE_REGEN_PER_FLOOR: 0.0006,
-  /** Trần hồi máu của quái thường. */
-  FOE_REGEN_CAP: 0.03,
+  /** Trần hồi máu của quái thường (3% → 5%/giây ở chặng rất sâu). */
+  FOE_REGEN_CAP: 0.05,
   /** Boss hồi nhanh hơn quái thường bấy nhiêu lần. */
   BOSS_REGEN_MUL: 1.5,
   /** Vàng rơi mỗi đợt. */
@@ -1205,16 +1380,23 @@ export const BAL = {
   /** Chi phí nâng cấp: C0 × COST_RATE^level. */
   UP_COST0: 48,
   UP_COST_RATE: 1.16,
+  /**
+   * Riêng đồng hành đắt thêm **20%** so với bảng giá gốc.
+   * Nhân ở ngoài thay vì sửa `UP_COST0` vì `UP_COST0` còn là gốc tính giá tôi
+   * luyện của Kael (×3) — đổi nó thì Kael cũng đắt lên theo, mà đó không phải
+   * điều muốn. Hệ số nằm ở đây nên gỡ ra được bằng đúng một dòng.
+   */
+  COMPANION_UP_COST_MUL: 1.2,
   /** Sức mạnh nhận được mỗi cấp. */
   LEVEL_POWER: 1.1,
   /** Máu nhận được mỗi cấp (thấp hơn công một chút để boss vẫn nguy hiểm). */
   LEVEL_HP: 1.093,
   /**
-   * Hệ số khó thêm cho mỗi tầng vượt quá tầng 100 (Vực Vô Tận): 1.55 → **2.0**.
+   * Hệ số khó thêm cho mỗi tầng vượt quá `TOTAL_FLOORS` (Vực Vô Tận): **2.0**.
    * Nghĩa là mỗi lượt dọn xong một tầng Vực Vô Tận thì quái tầng sau mạnh hơn
    * đúng 100% — đây là nơi duy nhất đường cong được phép dốc đứng như vậy, vì
    * tới đó người chơi đã có Thăng Hoa, vũ khí bậc cao và Ngọc Khảm để nhân
-   * ngược lại. Trước tầng 100 con số này không có hiệu lực.
+   * ngược lại. Trước mốc `TOTAL_FLOORS` con số này không có hiệu lực.
    */
   ENDLESS_RATE: 2.0,
   /** Ngọc rơi cơ bản. */
@@ -1239,6 +1421,22 @@ export const BAL = {
   SEAL_BONUS: 0.18,
   /** Tầng tối thiểu để được Thăng Hoa. */
   SEAL_MIN_FLOOR: 25,
+  /**
+   * ---------- HỒI SINH ----------
+   * Kael gục là mất luôn nguồn sát thương chính, nên anh đứng dậy nhanh và
+   * **luôn** trong khoảng 1–3 giây: hai hệ số giảm thời gian hồi sinh (Liên
+   * Kết và Di Tích) vẫn có tác dụng, nhưng bị kẹp trong khoảng đó để trận đấu
+   * không bao giờ rơi vào cảnh nhìn màn hình trống chờ nhân vật chính.
+   * Đồng hành giữ nhịp cũ (6 giây × hệ số) — họ chết là một cái giá thật.
+   */
+  KAEL_RESPAWN: 2.2,
+  KAEL_RESPAWN_MIN: 1,
+  KAEL_RESPAWN_MAX: 3,
+  COMPANION_RESPAWN: 6,
+  /** Cả đội cùng gục thì ai cũng đứng dậy trong tối đa bấy nhiêu giây. */
+  WIPE_RESPAWN_MAX: 3,
+  /** Cấp tối thiểu của Kael để mở khoá tua ×4. */
+  SPEED_X4_LEVEL: 400,
   /** Nộ khí đầy thì tung tuyệt kỹ. */
   RAGE_MAX: 100,
   /** Cửa sổ nối chuỗi Liên Trảm (giây). */
@@ -1310,6 +1508,19 @@ export const BAL = {
   BOSS_HP_MUL: 6,
   /** Sát thương boss so với quái thường cùng đợt (1.3 → 1.95, tức +50%). */
   BOSS_ATK_MUL: 1.95,
+  /**
+   * Boss còn ăn thêm một bậc thang riêng theo tầng, trên cả `FOE_LATE_*`.
+   * Boss là chỗ người chơi đo sức mình, nên nó phải cứng lên nhanh hơn quái
+   * thường — nếu không thì tới chặng sau boss chỉ là một con quái to máu.
+   *
+   * Bậc thang bắt đầu đúng ở `FOE_LATE_FLOOR` nên **mười lăm tầng đầu không
+   * đổi một con số nào** — đó là yêu cầu: chặng đầu đang vừa tay, chỉ chặng
+   * sau mới bị nhẹ. Tầng 50 boss cứng thêm ~37%, tầng 200 gấp bốn.
+   */
+  BOSS_LATE_HP_RATE: 1.009,
+  BOSS_LATE_HP_CAP: 4,
+  BOSS_LATE_ATK_RATE: 1.005,
+  BOSS_LATE_ATK_CAP: 2.2,
   /** Thời gian báo trước (telegraph) của chiêu boss — 1.15s → 0.8s. */
   BOSS_TELEGRAPH: 0.8,
   /**
@@ -1354,7 +1565,7 @@ export const BAL = {
    * nên một Thần Thoại đáng bằng ba Thường.
    *
    * Người ở **đội tiếp viện** vẫn tính, nhưng chỉ bằng `BOND_RESERVE_W` — gom
-   * đủ 50 đồng hành là có ý nghĩa, mà 12 chỗ trên sân vẫn là chỗ đáng tranh.
+   * đủ 50 đồng hành là có ý nghĩa, mà 10 chỗ trên sân vẫn là chỗ đáng tranh.
    */
   BOND_ATK_PER: 0.025,
   BOND_HP_PER: 0.03,
@@ -1367,7 +1578,7 @@ export const BAL = {
 
 // ============ ĐỘ KHÓ VỰC VÔ TẬN ============
 /**
- * Ba nấc độ khó, chỉ mở sau khi dọn trọn 100 tầng và bước vào Vực Vô Tận.
+ * Ba nấc độ khó, chỉ mở sau khi dọn trọn 200 tầng và bước vào Vực Vô Tận.
  *
  * Đây là chỗ duy nhất trong game mà **phần thưởng đi ngược với độ khó**: quái
  * mạnh hơn nhưng Vàng/Ngọc rơi ra lại ít hơn. Nếu chỉ có vậy thì không ai
@@ -1420,6 +1631,23 @@ export function upgradeCostRange(lvl: number, n: number): number {
   const first = BAL.UP_COST0 * Math.pow(r, Math.max(0, lvl - 1));
   return Math.ceil(first * (Math.pow(r, n) - 1) / (r - 1));
 }
+// ---------- bảng giá riêng của đồng hành ----------
+// Ba hàm dưới là ba hàm trên nhân `COMPANION_UP_COST_MUL`. Chúng phải đi
+// thành bộ ba: giá một cấp, giá n cấp và số cấp mua được — lệch một cái là
+// nút "MAX" tính ra số cấp mà ví không trả nổi.
+/** Chi phí nâng đồng hành 1 cấp từ `lvl` lên `lvl+1`. */
+export function companionCostAt(lvl: number): number {
+  return Math.ceil(upgradeCostAt(lvl) * BAL.COMPANION_UP_COST_MUL);
+}
+/** Tổng chi phí nâng đồng hành `n` cấp liên tiếp. */
+export function companionCostRange(lvl: number, n: number): number {
+  return Math.ceil(upgradeCostRange(lvl, n) * BAL.COMPANION_UP_COST_MUL);
+}
+/** Số cấp đồng hành mua được tối đa với `gold`. */
+export function companionLevelsAffordable(lvl: number, gold: number, cap: number): number {
+  return levelsAffordable(lvl, gold / BAL.COMPANION_UP_COST_MUL, cap);
+}
+
 /** Số cấp mua được tối đa với `gold` — nghịch đảo của công thức trên. */
 export function levelsAffordable(lvl: number, gold: number, cap: number): number {
   const r = BAL.UP_COST_RATE;

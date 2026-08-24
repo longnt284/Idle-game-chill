@@ -86,13 +86,33 @@ export const CHAPTERS: StoryChapter[] = [
       'Trước mặt họ, Bậc Thăng Thiên dẫn lên Ngai Chúa Tể — nơi Khởi Nguồn chờ đợi. Kael quay lại nhìn đồng đội lần cuối, cười: "Từ đêm thực nhật đó đến giờ, chúng ta đã đi một quãng đường dài. Cảm ơn vì đã không bỏ ta lại." Rồi anh quay lên, nâng kiếm: "Đi thôi. Kết thúc chuyện này — để còn về nhà ăn tối."',
     ],
   },
+  {
+    kicker: 'SAU TẦNG 130 — ĐIỆN TRÁI TIM THẦN',
+    title: 'Bàn Tay Thứ Ba',
+    img: IMG.floor2,
+    accent: '#3fe0b0',
+    panels: [
+      'Khởi Nguồn ngã xuống ở tầng 100 — và hầm ngục thở ra. Nền đá tách làm đôi như một lồng ngực mở, để lộ một trăm tầng nữa cuộn xuống theo hình xoắn ốc: mạch máu thay cho hành lang, gân thay cho cầu, và ở đâu đó rất sâu, một nhịp đập chậm rãi vọng lên qua từng bậc thang.',
+      '"Kẻ các ngươi giết chỉ là cái tên được khắc lên cửa." — Yuki đọc lại dòng chữ trên vách, giọng khô đi. "Khởi Nguồn là Bàn Tay Thứ Hai. Dưới này còn ba bàn tay nữa, và cái đang đập kia là tim của chúng." Bram nhổ một bãi xuống vực: "Vậy càng tốt. Đại ca chưa mỏi tay đâu." Đoàn quân lại bước xuống — lần này không ai hỏi còn bao xa nữa.',
+    ],
+  },
+  {
+    kicker: 'SAU TẦNG 180 — CỔNG KHỞI NGUYÊN',
+    title: 'Nơi Mọi Dấu Ấn Bắt Đầu',
+    img: IMG.title,
+    accent: '#ffffff',
+    panels: [
+      'Bàn Tay Thứ Tư tan ra thành một vũng sáng trắng, và lần đầu tiên sau hai trăm tầng, hầm ngục im lặng hoàn toàn. Không tiếng gầm, không tiếng xích, không cả tiếng bước chân — chỉ còn hai mươi tầng cuối trải ra trước mặt như một tờ giấy chưa ai viết lên.',
+      'Vết khắc trên cổ Kael ngừng rỉ máu. Nó đang chờ, giống như anh. Ở cuối Bậc Thang Về Trời, Khởi Nguyên — Bàn Tay Thứ Năm, kẻ đã khắc dấu ấn đầu tiên lên người đầu tiên — mở mắt. "Ta biết ngươi sẽ tới." Kael gật đầu, rất bình thản: "Ừ. Ta cũng biết." Rồi anh bước lên, và cả đoàn quân bước theo.',
+    ],
+  },
 ];
 
 export const ENDING = {
   kicker: 'CHƯƠNG CUỐI',
   title: 'Bình Minh Đầu Tiên',
   text: [
-    'Khởi Nguồn tan rã như tro trước gió, kéo theo cả năm Bàn Tay và toàn bộ dấu ấn từng được khắc. Nguyệt thực khép lại sau trăm năm, và ánh sáng thật sự rơi xuống đáy vực. 100 tầng hầm ngục im lặng — lần đầu tiên trong lịch sử, không còn tiếng gầm nào vang lên.',
+    'Khởi Nguyên tan rã như tro trước gió, kéo theo cả năm Bàn Tay và toàn bộ dấu ấn từng được khắc. Nguyệt thực khép lại sau trăm năm, và ánh sáng thật sự rơi xuống đáy vực. 200 tầng hầm ngục im lặng — lần đầu tiên trong lịch sử, không còn tiếng gầm nào vang lên.',
     'Vết thương trên cổ vẫn cháy. Dấu ấn không biến mất — có những món nợ không bao giờ được xóa. Nhưng xung quanh Kael giờ là một mái nhà biết di chuyển: Lyra lau cây cung, Bram cười ầm ĩ, Yuki băng bó cho Kuro... Hận thù từng là con đường duy nhất — giờ chỉ là một lối rẽ đã đi qua.',
     'Đoàn quân bước về phía ánh sáng đầu tiên. Cuộc săn vẫn còn dài, và kẻ mang dấu ấn thì không bao giờ dừng chân. Nhưng từ nay, anh không bao giờ bước một mình nữa.',
   ],

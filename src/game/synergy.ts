@@ -4,7 +4,7 @@
 // hỏi từ "con nào mạnh nhất" thành "bộ nào ăn khớp nhất".
 //
 // Hai chốt giữ cho nó không vỡ:
-//   1. Chỉ đếm những đồng hành **thật sự đứng trên sân** (12 chỗ đầu), không
+//   1. Chỉ đếm những đồng hành **thật sự đứng trên sân** (10 chỗ đầu), không
 //      đếm đội tiếp viện. Đếm cả 50 thì mọi liên kết đều bật sẵn và cơ chế
 //      này thành một cục buff miễn phí.
 //   2. Mỗi liên kết có trần bậc riêng, và tổng vẫn đi qua trần chung của

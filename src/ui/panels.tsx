@@ -256,7 +256,7 @@ function FloorCard({ meta }: { meta: MetaInfo }): React.JSX.Element {
           {zone.name.toUpperCase()}
         </span>
         {/* Độ khó chỉ có hiệu lực trong Vực Vô Tận, nên chỉ dán nhãn ở đó —
-            hiện ở 100 tầng đầu sẽ khiến người chơi tưởng nó đang tác động. */}
+            hiện ở 200 tầng cốt truyện sẽ khiến người chơi tưởng nó đang tác động. */}
         {h.floor >= TOTAL_FLOORS && meta.mode !== 'normal' && (
           <span
             className="hk-tag ml-auto shrink-0"
@@ -668,7 +668,7 @@ function DockBar({ meta, engine }: { meta: MetaInfo; engine: GameIdle }): React.
   const questReady = meta.quests.claimable + meta.quests.claimableTiers;
   return (
     <div className="absolute bottom-3 right-3 flex flex-col items-end gap-1.5 pointer-events-auto">
-      {/* độ khó Vực Vô Tận — chỉ hiện sau khi dọn trọn 100 tầng */}
+      {/* độ khó Vực Vô Tận — chỉ hiện sau khi dọn trọn 200 tầng */}
       <ModePicker meta={meta} engine={engine} />
       {/* hàng tiện ích — chỉ biểu tượng, gọn để chừa chỗ cho sân khấu */}
       <div className="flex items-stretch gap-1.5">
@@ -753,9 +753,18 @@ function DockBar({ meta, engine }: { meta: MetaInfo; engine: GameIdle }): React.
           className="hk-dock"
           style={{ borderColor: '#ffd23c66', padding: '5px 10px', fontSize: 11 }}
           onClick={() => engine.cycleSpeed()}
-          title="Tốc độ trận đấu"
+          title={
+            meta.speedX4Need > 0
+              ? `Tốc độ trận đấu — tối đa ×${meta.speedMax}. Tua ×4 mở khi Kael đạt cấp 400 (còn ${meta.speedX4Need} cấp)`
+              : 'Tốc độ trận đấu — đã mở tới ×4'
+          }
         >
           <Svg d={ICONS.bolt} s={12} c="#ffd23c" /> ×{meta.speed}
+          {/* Trần tua hiện ngay trên nút: người chơi phải thấy ×4 tồn tại và
+              biết vì sao mình chưa bấm được, chứ không phải đoán. */}
+          <span className="num text-[8.5px] ml-1" style={{ color: meta.speedX4Need > 0 ? '#6f6780' : '#ffd23c99' }}>
+            /{meta.speedMax}
+          </span>
         </button>
         <button
           className="hk-dock"
@@ -1212,7 +1221,7 @@ export function PartyModal({ meta, engine, onClose }: { meta: MetaInfo; engine: 
   return (
     <Modal
       title="ĐỘI HÌNH"
-      subtitle={`${ownedCount} sở hữu · ${deployed.length}/${MAX_PARTY} ra trận · 12 mạnh nhất đứng sân, phần còn lại tiếp viện`}
+      subtitle={`${ownedCount} sở hữu · ${deployed.length}/${MAX_PARTY} ra trận · ${MAX_FIELD} mạnh nhất đứng sân (tiền phong 4 · trung quân 3 · hậu quân 3), phần còn lại tiếp viện`}
       accent="#3fb9ff"
       onClose={onClose}
       wide
@@ -1247,6 +1256,7 @@ export function PartyModal({ meta, engine, onClose }: { meta: MetaInfo; engine: 
       }
     >
       <SynergyPanel meta={meta} />
+      <LanePanel meta={meta} />
 
       {/* Kael — luôn ở đầu vì đây là nơi tiêu vàng đáng giá nhất */}
       <div
@@ -2258,7 +2268,7 @@ function ProfileFrame({ children, frame, glow, ornament, size }: {
 function ProfileTab({ meta }: { meta: MetaInfo }): React.JSX.Element {
   const t = meta.title;
   const skin = SKINS.find((s) => s.id === meta.equippedSkin) ?? SKINS[0];
-  const roster = meta.party.slice(0, 12);
+  const roster = meta.party.slice(0, MAX_FIELD);
   const mm = Math.floor(meta.playTime / 60);
   return (
     <div>
@@ -2964,7 +2974,7 @@ function ShopCard({ row, meta, engine }: { row: ShopRow; meta: MetaInfo; engine:
         <span
           className="absolute -bottom-1 -left-1 font-ui text-[8px] px-1 rounded-sm leading-[1.5]"
           style={{ background: row.color, color: '#120c1a' }}
-          title={`Bậc hiệu ứng ${row.fx}/4 — càng cao renderer càng chồng thêm lớp`}
+          title={`Bậc hiệu ứng ${row.fx}/5 — càng cao renderer càng chồng thêm lớp`}
         >
           FX {row.fx}
         </span>
@@ -3021,8 +3031,8 @@ export function ShopModal({ meta, engine, onClose }: { meta: MetaInfo; engine: G
           </div>
           <div className="font-ui text-[9.5px] text-[var(--color-bone-faint)] text-center flex-1 leading-snug">
             {shop.evilUnlocked
-              ? 'Tà Vực đã khuất phục — hai món đắt nhất đã mở bán'
-              : 'Dọn một tầng ở độ khó Evil để mở khoá hai món đắt nhất'}
+              ? 'Tà Vực đã khuất phục — những món khoá đã mở bán'
+              : 'Dọn một tầng ở độ khó Evil để mở khoá bốn món có dấu đầu lâu'}
           </div>
           <div className="num text-[13px] text-[#ff4fd8] flex items-center gap-1.5">
             <Svg d={ICONS.gem} s={13} c="#ff4fd8" /> {fmt(meta.gems)}
@@ -3896,6 +3906,53 @@ export function ExpeditionModal({ meta, engine, onClose }: { meta: MetaInfo; eng
 }
 
 // ============ LIÊN KẾT ĐỘI HÌNH ============
+
+/**
+ * Sức chứa ba hàng — bảng này tồn tại vì luật mới không thể đoán ra từ danh
+ * sách đồng hành: mười chỗ trên sân bị chia cứng 4 · 3 · 3, và ai vượt hàng
+ * ưa thích sẽ bị dồn sang hàng bên. Không hiển thị thì người chơi chỉ thấy
+ * "người mạnh nhất không đứng đúng chỗ" mà không biết vì sao.
+ */
+const LANE_UI = [
+  { name: 'TIỀN PHONG', cap: 4, color: '#ff8a5a' },
+  { name: 'TRUNG QUÂN', cap: 3, color: '#ffd23c' },
+  { name: 'HẬU QUÂN', cap: 3, color: '#8cdcff' },
+];
+function LanePanel({ meta }: { meta: MetaInfo }): React.JSX.Element {
+  const counts = [0, 0, 0];
+  for (const p of meta.party) counts[p.lane] = (counts[p.lane] ?? 0) + 1;
+  return (
+    <div
+      className="rounded-md px-3 py-2 mb-3"
+      style={{ background: 'linear-gradient(120deg, rgba(255,138,90,0.1), #0d0a14 74%)', border: '1.5px solid #ff8a5a44' }}
+    >
+      <div className="flex items-center gap-2 flex-wrap">
+        <Svg d={ICONS.squad} s={15} c="#ff8a5a" />
+        <span className="font-display text-[13px] leading-none text-[#ff8a5a]">SỨC CHỨA BA HÀNG</span>
+        <div className="flex gap-1.5 ml-auto flex-wrap">
+          {LANE_UI.map((l, i) => (
+            <span
+              key={l.name}
+              className="hk-tag"
+              style={{
+                color: counts[i] >= l.cap ? '#0c0a12' : l.color,
+                background: counts[i] >= l.cap ? l.color : 'transparent',
+                borderColor: `${l.color}66`,
+              }}
+            >
+              {l.name} {counts[i]}/{l.cap}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="font-body text-[10px] text-[var(--color-bone-dim)] mt-1.5 leading-snug">
+        Tối đa {MAX_FIELD} đồng hành ra sân cùng Kael — hàng đầu 4, hai hàng sau mỗi hàng 3.
+        Hàng ưa thích chật thì người tiếp theo bị dồn sang hàng còn chỗ, nên đội toàn cận chiến
+        sẽ có người phải đứng tuyến sau.
+      </div>
+    </div>
+  );
+}
 
 /**
  * Bảng Liên Kết đặt ngay trên đầu bảng Đội Hình, không phải trong một bảng
